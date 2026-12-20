@@ -15,7 +15,8 @@ foreach t : ['aout', 'stack']
 endforeach
 
 run_sh = files('run.sh')
-foreach t : ['cat-stdin', 'cat-file', 'cat-missing', 'echo', 'ls-root']
+foreach t : ['cat-stdin', 'cat-file', 'cat-missing', 'echo', 'ls-root', 'rc-pipe',
+    'rc-status', 'bind-exec', 'bind-private', 'rfork-n', 'union']
   test('run-' + t, run_sh,
     args: [t, p9emu_exe.full_path(), p9emu_server.full_path(), get_option('p9root')],
     depends: [p9emu_exe, p9emu_server],

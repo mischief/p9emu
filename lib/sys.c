@@ -13,6 +13,7 @@
 #include <time.h>
 
 #include <sys/mman.h>
+#include <sys/types.h>
 #include <unistd.h>
 
 #include "include/fileio.h"
@@ -315,13 +316,68 @@ sys_pipe(struct p9emu_proc *p, const uint64_t *a)
 	return r;
 }
 
-/* TODO: fork. Without RFPROC, the server replaces the process's groups. */
+/* Write the Plan 9 pid where getpid(2) reads it. */
+static void
+set_tos_pid(uint32_t pid)
+{
+	memcpy(arg_ptr(P9_STKTOP - P9_TOS_SIZE + P9_TOS_PID), &pid,
+	       sizeof(pid));
+}
+
+/*
+ * With RFPROC, the server makes the child process and sends its connection.
+ * The Linux fork gives the child a copy of all memory, as Plan 9 does
+ * without RFMEM.
+ */
 static int64_t
 sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 {
-	if (arg_int(a[0]) & P9_RFPROC)
-		return fail_str(p, "p9emu: rfork RFPROC not implemented");
-	return sys_fd_call(p, P9_SYS_RFORK, a, 1);
+	const uint64_t w[P9EMU_WIRE_NARG] = {wire_int(a[0])};
+	int cfd = -1;
+
+	if ((arg_int(a[0]) & P9_RFPROC) == 0)
+		return sys_fd_call(p, P9_SYS_RFORK, a, 1);
+	const int64_t r = p9emu_remote_call_fd(p, P9_SYS_RFORK, w, NULL, 0,
+	                                       NULL, 0, NULL, 0, NULL, &cfd);
+	if (r < 0)
+		return r;
+	if (cfd < 0)
+		return fail_str(p, "p9emu: rfork reply has no connection");
+	const pid_t k = fork();
+	if (k < 0) {
+		(void)close(cfd);
+		return fail_str(p, "p9emu: fork failed");
+	}
+	if (k == 0) {
+		(void)close(p->srv_fd);
+		p->srv_fd = cfd;
+		p->pid = (uint32_t)r;
+		set_tos_pid(p->pid);
+		p9emu_trap_enable(p);
+		return 0;
+	}
+	(void)close(cfd);
+	return r;
+}
+
+/* exec(char *name, char *argv[]): returns only on error. */
+static int64_t
+sys_exec(struct p9emu_proc *p, const uint64_t *a)
+{
+	return p9emu_exec(p, arg_ptr(a[0]), arg_ptr(a[1]));
+}
+
+/* await(char *buf, int n) */
+static int64_t
+sys_await(struct p9emu_proc *p, const uint64_t *a)
+{
+	const int32_t n = arg_int(a[1]);
+	const uint64_t w[P9EMU_WIRE_NARG] = {wire_int(a[1])};
+
+	if (n < 0)
+		return fail_str(p, "bad arg in system call");
+	return p9emu_remote_call(p, P9_SYS_AWAIT, w, NULL, 0, NULL, 0,
+	                         arg_ptr(a[0]), (size_t)n, NULL);
 }
 
 /* errstr swaps the process error string and the caller's buffer. */
@@ -344,12 +400,20 @@ sys_errstr(struct p9emu_proc *p, const uint64_t *a)
 	return 0;
 }
 
+/* The server keeps the status for the parent's wait message. */
 static int64_t
 sys_exits(struct p9emu_proc *p, const uint64_t *a)
 {
 	const char *msg = arg_ptr(a[0]);
+	const char *m = msg != NULL ? msg : "";
+	const size_t n = strnlen(m, P9_ERRMAX - 1);
+	char buf[P9_ERRMAX];
 
-	if (msg == NULL || msg[0] == '\0')
+	memcpy(buf, m, n);
+	buf[n] = '\0';
+	(void)p9emu_remote_call(p, P9_SYS_EXITS, NULL, buf, n + 1, NULL, 0,
+	                        NULL, 0, NULL);
+	if (n == 0)
 		exit(0);
 	if (p->trace_fd >= 0)
 		p9emu_dprintf(p->trace_fd, "p9emu: exits: %s\n", msg);
@@ -419,7 +483,7 @@ static const struct sys_entry systab[P9_NSYS] = {
     [P9_SYS_CLOSE] = {"close", sys_close},
     [P9_SYS_DUP] = {"dup", sys_dup},
     [P9_SYS_ALARM] = {"alarm", NULL},
-    [P9_SYS_EXEC] = {"exec", NULL},
+    [P9_SYS_EXEC] = {"exec", sys_exec},
     [P9_SYS_EXITS] = {"exits", sys_exits},
     [P9_SYS_OPEN] = {"open", sys_open},
     [P9_SYS_SLEEP] = {"sleep", sys_sleep},
@@ -441,7 +505,7 @@ static const struct sys_entry systab[P9_NSYS] = {
     [P9_SYS_WSTAT] = {"wstat", sys_wstat},
     [P9_SYS_FWSTAT] = {"fwstat", sys_fwstat},
     [P9_SYS_MOUNT] = {"mount", sys_mount},
-    [P9_SYS_AWAIT] = {"await", NULL},
+    [P9_SYS_AWAIT] = {"await", sys_await},
     [P9_SYS_PREAD] = {"pread", sys_pread},
     [P9_SYS_PWRITE] = {"pwrite", sys_pwrite},
     [P9_SYS_NSEC] = {"nsec", sys_nsec},

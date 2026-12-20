@@ -36,7 +36,7 @@ cat-file)
 	;;
 cat-missing)
 	run "$bin/cat" /nonexistent 2> "$tmp/err" && exit 1
-	grep -q "can't open /nonexistent: '/nonexistent' does not exist" "$tmp/err"
+	grep -q "can't open /nonexistent: '/nonexistent' file does not exist" "$tmp/err"
 	;;
 echo)
 	out=$(run "$bin/echo" -n a 'b c') || exit 1
@@ -45,6 +45,36 @@ echo)
 ls-root)
 	out=$(run "$bin/ls" -d /amd64 /rc/lib/rcmain) || exit 1
 	[ "$out" = "$(printf '/amd64\n/rc/lib/rcmain')" ]
+	;;
+rc-pipe)
+	out=$(run "$bin/rc" -c 'echo a b c | wc -w') || exit 1
+	[ "$(echo $out)" = 3 ]
+	;;
+rc-status)
+	# The child's exits string comes back through await.
+	out=$(run "$bin/rc" -c 'cat /nonexistent >[2]/dev/null; echo $status') || exit 1
+	case $out in *"/nonexistent' file does not exist"*) ;; *) echo "$out"; exit 1 ;; esac
+	;;
+bind-exec)
+	# The forked child inherits the namespace and runs the bound file.
+	out=$(run "$bin/rc" -c 'bind /bin/echo /bin/date; date mounted') || exit 1
+	[ "$out" = mounted ]
+	;;
+bind-private)
+	# A second process from Linux starts with the boot namespace.
+	run "$bin/rc" -c 'bind /bin/echo /bin/wc' || exit 1
+	out=$(echo x | run "$bin/rc" -c 'wc -l') || exit 1
+	[ "$(echo $out)" = 1 ]
+	;;
+rfork-n)
+	# A child with its own namespace does not change the parent's.
+	out=$(run "$bin/rc" -c 'bind /bin/echo /bin/wc; @{rfork n; unmount /bin/wc; echo x | wc -l}; wc bound') || exit 1
+	[ "$(echo $out)" = "1 bound" ]
+	;;
+union)
+	mkdir -p "$tmp/u" && echo x > "$tmp/u/hello"
+	out=$(run "$bin/rc" -c "bind -a /root$tmp/u /bin; cat /bin/hello") || exit 1
+	[ "$out" = x ]
 	;;
 *)
 	echo "unknown case $case_"

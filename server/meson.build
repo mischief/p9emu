@@ -6,13 +6,14 @@ srv_args = ['-DPTHREAD', '-D_THREAD_SAFE', '-D_REENTRANT', '-fno-sanitize-trap=a
   '-Wno-missing-braces', '-Wno-parentheses', '-Wno-sign-conversion']
 srv_opts = ['c_std=gnu11', 'warning_level=1', 'werror=true']
 
-dt_kern = static_library('dtkern', dt_kern_src,
+# devfs.c is a changed drawterm file: it builds with drawterm's flags.
+dt_kern = static_library('dtkern', dt_kern_src, 'devfs.c',
   include_directories: dt_inc,
   c_args: dt_args,
   override_options: dt_opts,
 )
 
-p9emu_server = executable('p9emu-server', 'main.c', 'conn.c', 'devtab.c', 'host.c',
+p9emu_server = executable('p9emu-server', 'main.c', 'conn.c', 'devtab.c', 'host.c', 'proc.c',
   include_directories: [p9emu_inc, dt_inc],
   c_args: srv_args,
   override_options: srv_opts,

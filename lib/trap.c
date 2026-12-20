@@ -75,6 +75,25 @@ setup_signal(void)
 	(void)sigemptyset(&sa.sa_mask);
 	if (sigaction(SIGSYS, &sa, NULL) < 0)
 		die("sigaction SIGSYS failed");
+
+	/* exec runs in the SIGSYS handler, and the blocked mask survives
+	 * execve. */
+	sigset_t set;
+	(void)sigemptyset(&set);
+	(void)sigaddset(&set, SIGSYS);
+	if (sigprocmask(SIG_UNBLOCK, &set, NULL) < 0)
+		die("sigprocmask failed");
+}
+
+/* Linux clears syscall user dispatch on fork and exec: a child calls this
+ * again. */
+void
+p9emu_trap_enable(struct p9emu_proc *p)
+{
+	if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_INCLUSIVE_ON,
+	          P9_UTZERO, p->text_end - P9_UTZERO, 0) < 0)
+		die("PR_SET_SYSCALL_USER_DISPATCH failed: needs Linux 6.17 or "
+		    "later");
 }
 
 _Noreturn void
@@ -82,10 +101,7 @@ p9emu_run(struct p9emu_proc *p, uint64_t entry, uint64_t sp, uint64_t tos)
 {
 	cur = p;
 	setup_signal();
-	if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_INCLUSIVE_ON,
-	          P9_UTZERO, p->text_end - P9_UTZERO, 0) < 0)
-		die("PR_SET_SYSCALL_USER_DISPATCH failed: needs Linux 6.17 or "
-		    "later");
+	p9emu_trap_enable(p);
 
 	/* execregs: Tos in AX, argc at sp, and R14 and R15 zero. */
 	__asm__ volatile("mov %%rsi, %%rsp\n\t"

@@ -26,3 +26,12 @@ end with NUL. An int argument is sign-extended to 64 bits.
 | unmount | a0 1 if there is a name; data name, old |
 | pipe | reply two int32 fds |
 | rfork | a0 flags, without RFPROC |
+| exec | data name; reply fd (SCM_RIGHTS): a memfd with the file. Changes nothing |
+| execcommit | data name; closes the OCEXEC fds before the client execs |
+| rfork | a0 flags with RFPROC; ret child pid; reply fd: the child's connection |
+| exits | data status; the server keeps it for the wait message |
+| await | a0 count; reply wait message, as await(2) |
+
+HELLO (1000) is the first message on a connection from `p9emu`. It
+carries fds 0, 1 and 2 with SCM_RIGHTS. Its ret is the Plan 9 pid.
+A connection that a parent got from rfork has no HELLO.

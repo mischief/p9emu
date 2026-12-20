@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -19,7 +20,8 @@ sock_addr(const char *path, struct sockaddr_un *sa)
 {
 	memset(sa, 0, sizeof(*sa));
 	sa->sun_family = AF_UNIX;
-	if (strlcpy(sa->sun_path, path, sizeof(sa->sun_path)) >= sizeof(sa->sun_path))
+	if (strlcpy(sa->sun_path, path, sizeof(sa->sun_path)) >=
+	    sizeof(sa->sun_path))
 		return -ENAMETOOLONG;
 	return 0;
 }
@@ -37,7 +39,8 @@ p9emu_sock_listen(const char *path)
 	if (fd < 0)
 		return -errno;
 	(void)unlink(path);
-	if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0 || listen(fd, 64) < 0) {
+	if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
+	    listen(fd, 64) < 0) {
 		const int e = errno;
 		(void)close(fd);
 		return -e;
@@ -77,6 +80,15 @@ p9emu_sock_connect(const char *path)
 	return fd;
 }
 
+int
+p9emu_sock_pair(int *ret_fds)
+{
+	ASSERT_RETURN(ret_fds != NULL, -EINVAL);
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ret_fds) < 0)
+		return -errno;
+	return 0;
+}
+
 ssize_t
 p9emu_sock_recv(int fd, void *buf, size_t n)
 {
@@ -86,7 +98,8 @@ p9emu_sock_recv(int fd, void *buf, size_t n)
 			continue;
 		if (r < 0)
 			return -errno;
-		/* MSG_TRUNC gives the full length on Linux: a longer message is an error. */
+		/* MSG_TRUNC gives the full length on Linux: a longer message is
+		 * an error. */
 		if ((size_t)r > n)
 			return -EMSGSIZE;
 		return r;
@@ -107,7 +120,8 @@ p9emu_sock_send(int fd, const void *buf, size_t n)
 }
 
 int
-p9emu_sock_send_fds(int fd, const void *buf, size_t n, const int *fds, unsigned nfds)
+p9emu_sock_send_fds(int fd, const void *buf, size_t n, const int *fds,
+                    unsigned nfds)
 {
 	union {
 		char buf[CMSG_SPACE(MAXFDS * sizeof(int))];
@@ -176,11 +190,74 @@ p9emu_sock_recv_fds(int fd, void *buf, size_t n, int *fds, unsigned nfds)
 	if (cm == NULL)
 		return -EBADMSG;
 	if (cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS ||
-	    cm->cmsg_len != CMSG_LEN(nfds * sizeof(int)) || (mh.msg_flags & MSG_CTRUNC)) {
+	    cm->cmsg_len != CMSG_LEN(nfds * sizeof(int)) ||
+	    (mh.msg_flags & MSG_CTRUNC)) {
 		if (cm->cmsg_type == SCM_RIGHTS)
 			close_fds(cm);
 		return -EBADMSG;
 	}
 	memcpy(fds, CMSG_DATA(cm), nfds * sizeof(int));
 	return r;
+}
+
+ssize_t
+p9emu_sock_recv_fd(int fd, void *buf, size_t n, int *ret_fd)
+{
+	union {
+		char buf[CMSG_SPACE(MAXFDS * sizeof(int))];
+		struct cmsghdr align;
+	} u;
+	struct iovec iov = {.iov_base = buf, .iov_len = n};
+	struct msghdr mh;
+
+	ASSERT_RETURN(ret_fd != NULL, -EINVAL);
+	*ret_fd = -1;
+	memset(&mh, 0, sizeof(mh));
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	mh.msg_control = u.buf;
+	mh.msg_controllen = sizeof(u.buf);
+	ssize_t r;
+	do {
+		r = recvmsg(fd, &mh, MSG_CMSG_CLOEXEC);
+	} while (r < 0 && errno == EINTR);
+	if (r < 0)
+		return -errno;
+	struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+	if (cm == NULL)
+		return (mh.msg_flags & MSG_TRUNC) ? -EMSGSIZE : r;
+	if (cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS)
+		return -EBADMSG;
+	if (cm->cmsg_len != CMSG_LEN(sizeof(int)) ||
+	    (mh.msg_flags & (MSG_CTRUNC | MSG_TRUNC))) {
+		close_fds(cm);
+		return -EBADMSG;
+	}
+	memcpy(ret_fd, CMSG_DATA(cm), sizeof(int));
+	return r;
+}
+
+int
+p9emu_memfd(const char *name)
+{
+	const int fd = memfd_create(name, MFD_CLOEXEC);
+
+	return fd < 0 ? -errno : fd;
+}
+
+int
+p9emu_fd_write_all(int fd, const void *buf, size_t n)
+{
+	const uint8_t *p = buf;
+
+	while (n > 0) {
+		const ssize_t r = write(fd, p, n);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r < 0)
+			return -errno;
+		p += r;
+		n -= (size_t)r;
+	}
+	return 0;
 }

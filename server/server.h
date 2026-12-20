@@ -5,10 +5,49 @@
 
 /* host.c */
 char *getuser(void);
+vlong hostnsec(void);
+
+typedef struct Conn Conn;
+typedef struct Wq Wq;
+
+/* A wait message for a parent. */
+struct Wq {
+	Wq *next;
+	char *msg;
+};
+
+/* A client connection: one Plan 9 process. */
+struct Conn {
+	int fd;
+	uchar *in;
+	uchar *out;
+	Proc *proc;
+	vlong start;	/* nsec at fork, for the wait message */
+	char *exitmsg;	/* from exits; nil if the client did not call it */
+
+	/* Under waitlk. */
+	Conn *parent;	/* nil: nobody waits for this process */
+	Conn *child;	/* children that will send a wait message */
+	Conn *sib;	/* next child of the same parent */
+	int nchild;
+	Wq *wq;
+	Rendez waitr;
+};
 
 /* conn.c */
 extern Proc *bootproc;
 void serve(int lfd);
+void startconn(Conn *c);
+Conn *newconn(int fd);
+int syserr(void);
+
+/* proc.c */
+vlong forkproc(Conn *c, ulong flag, int *ret_fd);
+vlong execopen(char *name, uchar *buf, int *ret_fd);
+int execcommit(void);
+void setexits(Conn *c, char *msg);
+vlong await(Conn *c, char *buf, long n);
+void connexit(Conn *c);
 
 /*
  * Syscalls in drawterm's kern/sysfile.c. Each returns -1 on error, with

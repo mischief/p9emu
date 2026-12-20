@@ -14,8 +14,14 @@ sysfile.c, devmnt.c and others). One client connection is one Plan 9
 process. See [docs/design.md](docs/design.md) and
 [docs/wire.md](docs/wire.md).
 
-This is a prototype. There is no `rfork(RFPROC)`, `exec`, notes, or
-per-process `/env` yet.
+`rfork(RFPROC)` forks the Linux process and gives the child its own
+connection. `exec` resolves the name in the namespace; the client then
+execs p9emu on the file and keeps its connection. rc runs commands,
+pipelines and `#!` scripts, and a bind is seen by the children that
+inherit the namespace.
+
+This is a prototype. There is no `RFMEM`, no notes, and no per-process
+`/env` yet.
 
 ```sh
 p9emu-server [-r root] -s socket &

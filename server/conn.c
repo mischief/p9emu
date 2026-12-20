@@ -17,13 +17,6 @@
 typedef struct p9emu_wire_req Wreq;
 typedef struct p9emu_wire_rep Wrep;
 
-typedef struct Conn Conn;
-struct Conn {
-	int fd;
-	uchar *in;
-	uchar *out;
-};
-
 /* The process that booted the server. New processes copy its namespace. */
 Proc *bootproc;
 
@@ -50,7 +43,7 @@ clampcount(uvlong n)
 }
 
 /* Put the error of a failed call into up->syserrstr, as the wrappers do. */
-static int
+int
 syserr(void)
 {
 	kstrcpy(up->syserrstr, up->errstr, ERRMAX);
@@ -111,7 +104,7 @@ badarg(void)
 }
 
 static vlong
-dispatch(Wreq *q, char *d, char *e, uchar *out, uint *outlen)
+dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outfd)
 {
 	char *s1, *s2;
 	int fd[2];
@@ -119,6 +112,18 @@ dispatch(Wreq *q, char *d, char *e, uchar *out, uint *outlen)
 
 	s1 = nextstr(&d, e);
 	switch(q->nr){
+	case P9_SYS_EXEC:
+		return s1 ? execopen(s1, out, outfd) : badarg();
+	case P9EMU_WIRE_EXECCOMMIT:
+		return execcommit();
+	case P9_SYS_EXITS:
+		setexits(c, s1 ? s1 : "");
+		return 0;
+	case P9_SYS_AWAIT:
+		r = await(c, (char*)out, clampcount(q->a[0]));
+		if(r > 0)
+			*outlen = r;
+		return r;
 	case P9_SYS_OPEN:
 		return s1 ? sysopen(s1, (int)q->a[0]) : badarg();
 	case P9_SYS_CREATE:
@@ -185,6 +190,8 @@ dispatch(Wreq *q, char *d, char *e, uchar *out, uint *outlen)
 		}
 		return r;
 	case P9_SYS_RFORK:
+		if((ulong)q->a[0] & P9_RFPROC)
+			return forkproc(c, (ulong)q->a[0], outfd);
 		return rforkgroups((ulong)q->a[0]);
 	default:
 		snprint(up->syserrstr, ERRMAX, "p9emu server: syscall %ud not implemented", q->nr);
@@ -192,10 +199,12 @@ dispatch(Wreq *q, char *d, char *e, uchar *out, uint *outlen)
 	}
 }
 
+/* Send the reply, with fd if it is not -1. The reply closes fd. */
 static int
-reply(Conn *c, vlong ret, uint len)
+reply(Conn *c, vlong ret, uint len, int fd)
 {
 	Wrep *rp;
+	int r;
 
 	rp = (Wrep*)c->out;
 	memset(rp, 0, sizeof *rp);
@@ -203,7 +212,11 @@ reply(Conn *c, vlong ret, uint len)
 	rp->len = len;
 	if(ret < 0)
 		kstrcpy(rp->err, up->syserrstr, sizeof rp->err);
-	return p9emu_sock_send(c->fd, c->out, sizeof *rp + len) < 0 ? -1 : 0;
+	if(fd < 0)
+		return p9emu_sock_send(c->fd, c->out, sizeof *rp + len) < 0 ? -1 : 0;
+	r = p9emu_sock_send_fds(c->fd, c->out, sizeof *rp + len, &fd, 1);
+	close(fd);
+	return r < 0 ? -1 : 0;
 }
 
 /* Receive HELLO with fds 0, 1 and 2, and make them this process's fds. */
@@ -218,16 +231,16 @@ hello(Conn *c)
 	for(i = 0; i < 3; i++)
 		if(newfd(lfdchan((void*)(uintptr)hfd[i])) != i)
 			return -1;
-	return reply(c, 0, 0);
+	return reply(c, up->pid, 0, -1);
 }
 
+/* A process started from Linux: a copy of the boot namespace. */
 static Proc*
-newclientproc(void)
+newbootchild(void)
 {
 	Proc *p;
 
 	p = newproc();
-	_setproc(p);
 	p->fgrp = dupfgrp(nil);
 	p->rgrp = newrgrp();
 	p->pgrp = newpgrp();
@@ -237,43 +250,40 @@ newclientproc(void)
 	return p;
 }
 
-static void
-freeclientproc(Proc *p)
-{
-	closefgrp(p->fgrp);
-	closepgrp(p->pgrp);
-	closergrp(p->rgrp);
-	cclose(p->slash);
-	cclose(p->dot);
-	free(p);
-}
-
 static void*
 connproc(void *v)
 {
 	Conn *c;
 	Wreq *q;
-	Proc *p;
 	ssize_t n;
 	uint outlen;
+	int outfd;
 	vlong r;
 
 	c = v;
-	p = newclientproc();
-	if(hello(c) < 0)
-		goto out;
+	if(c->proc == nil){
+		_setproc(bootproc);
+		c->proc = newbootchild();
+		c->start = hostnsec();
+		_setproc(c->proc);
+		if(hello(c) < 0)
+			goto out;
+	}else
+		_setproc(c->proc);
 	q = (Wreq*)c->in;
 	for(;;){
 		n = p9emu_sock_recv(c->fd, c->in, P9EMU_WIRE_MSGMAX);
 		if(n < (ssize_t)sizeof *q || q->len != n - sizeof *q)
 			break;
 		outlen = 0;
-		r = dispatch(q, (char*)(q + 1), (char*)c->in + n, c->out + sizeof(Wrep), &outlen);
-		if(reply(c, r, outlen) < 0)
+		outfd = -1;
+		r = dispatch(c, q, (char*)(q + 1), (char*)c->in + n, c->out + sizeof(Wrep),
+			&outlen, &outfd);
+		if(reply(c, r, outlen, outfd) < 0)
 			break;
 	}
 out:
-	freeclientproc(p);
+	connexit(c);
 	close(c->fd);
 	free(c->in);
 	free(c->out);
@@ -281,26 +291,43 @@ out:
 	return nil;
 }
 
+Conn*
+newconn(int fd)
+{
+	Conn *c;
+
+	c = mallocz(sizeof *c, 1);
+	c->fd = fd;
+	c->in = malloc(P9EMU_WIRE_MSGMAX);
+	c->out = malloc(P9EMU_WIRE_MSGMAX);
+	if(c->in == nil || c->out == nil)
+		panic("out of memory for a connection");
+	return c;
+}
+
+void
+startconn(Conn *c)
+{
+	pthread_attr_t attr;
+	pthread_t t;
+
+	pthread_attr_init(&attr);
+	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	if(pthread_create(&t, &attr, connproc, c) != 0)
+		panic("cannot start a connection thread");
+	pthread_attr_destroy(&attr);
+}
+
 /* Accept connections forever. */
 void
 serve(int lfd)
 {
-	pthread_attr_t attr;
-	pthread_t t;
-	Conn *c;
 	int fd;
 
-	pthread_attr_init(&attr);
-	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
 	for(;;){
 		fd = p9emu_sock_accept(lfd);
 		if(fd < 0)
 			panic("accept: %s", strerror(-fd));
-		c = mallocz(sizeof *c, 1);
-		c->fd = fd;
-		c->in = malloc(P9EMU_WIRE_MSGMAX);
-		c->out = malloc(P9EMU_WIRE_MSGMAX);
-		if(c->in == nil || c->out == nil || pthread_create(&t, &attr, connproc, c) != 0)
-			panic("out of memory for a connection");
+		startconn(newconn(fd));
 	}
 }

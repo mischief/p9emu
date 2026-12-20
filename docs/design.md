@@ -1,7 +1,7 @@
 # p9emu server design
 
-Status: proposal. The current code runs one process with host paths and
-no server.
+Status: stage 1 works without RFMEM, notes and a per-process /env.
+All file syscalls go to the server; there is no fast path yet.
 
 ## Goal
 

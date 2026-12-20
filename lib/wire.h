@@ -21,6 +21,9 @@
  */
 #define P9EMU_WIRE_HELLO 1000u
 
+/* After exec has the binary: close the OCEXEC fds. data is the name. */
+#define P9EMU_WIRE_EXECCOMMIT 1001u
+
 /* A request: then len bytes of data. Strings in the data end with NUL. */
 struct p9emu_wire_req {
 	uint32_t nr;

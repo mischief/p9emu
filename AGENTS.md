@@ -37,3 +37,6 @@ dispatch. See README.md for the build, tests and file layout.
   and pass `meson test`. Run ASan tests with `env -u LD_PRELOAD`.
 - The SIGSYS handler interrupts only Plan 9 code, so it can call libc.
   Do not add handlers that run Plan 9 code inside the handler.
+- fork and exec run inside the SIGSYS handler. Linux clears syscall user
+  dispatch on both, and execve keeps SIGSYS blocked: the new image
+  unblocks it, and a fork child calls `p9emu_trap_enable` again.

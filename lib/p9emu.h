@@ -53,6 +53,7 @@ struct p9emu_proc {
 	uint64_t brk; /* page-rounded end of the bss and heap */
 	uint64_t bss; /* lowest address brk can go to */
 	uint64_t text_end;
+	uint32_t pid; /* Plan 9 pid, from the server */
 	int srv_fd;   /* connection to the server */
 	uint8_t *msg; /* P9EMU_WIRE_MSGMAX bytes for requests and replies */
 	int trace_fd; /* -1: no syscall trace */
@@ -81,12 +82,20 @@ int64_t p9emu_syscall(struct p9emu_proc *p, uint64_t nr, const uint64_t *arg);
 
 /* remote.c */
 int p9emu_remote_connect(struct p9emu_proc *p, const char *path);
+int64_t p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr,
+                             const uint64_t *a, const void *d1, size_t n1,
+                             const void *d2, size_t n2, void *out,
+                             size_t outmax, size_t *ret_outlen, int *ret_fd);
 int64_t p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
                           const void *d1, size_t n1, const void *d2, size_t n2,
                           void *out, size_t outmax, size_t *ret_outlen);
 
 /* trap.c */
+void p9emu_trap_enable(struct p9emu_proc *p);
 _Noreturn void p9emu_run(struct p9emu_proc *p, uint64_t entry, uint64_t sp,
                          uint64_t tos);
+
+/* exec.c */
+int64_t p9emu_exec(struct p9emu_proc *p, const char *name, char *const *argv);
 
 #endif /* P9EMU_P9EMU_H */

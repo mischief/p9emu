@@ -26,37 +26,57 @@ p9emu_remote_connect(struct p9emu_proc *p, const char *path)
 	if (fd < 0)
 		return fd;
 
-	const struct p9emu_wire_req q = {.nr = P9EMU_WIRE_HELLO, .a = {(uint64_t)getpid()}};
+	const struct p9emu_wire_req q = {.nr = P9EMU_WIRE_HELLO,
+	                                 .a = {(uint64_t)getpid()}};
 	const int fds[3] = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
 	struct p9emu_wire_rep rp;
 	int r = p9emu_sock_send_fds(fd, &q, sizeof(q), fds, 3);
 	if (r == 0) {
 		const ssize_t n = p9emu_sock_recv(fd, &rp, sizeof(rp));
-		r = n < 0 ? (int)n : n != sizeof(rp) || rp.ret != 0 ? -EPROTO : 0;
+		r = n < 0                            ? (int)n
+		    : n != sizeof(rp) || rp.ret <= 0 ? -EPROTO
+		                                     : 0;
 	}
 	if (r < 0) {
 		(void)close(fd);
 		return r;
 	}
 	p->srv_fd = fd;
+	p->pid = (uint32_t)rp.ret;
 	return 0;
+}
+
+int64_t
+p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
+                  const void *d1, size_t n1, const void *d2, size_t n2,
+                  void *out, size_t outmax, size_t *ret_outlen)
+{
+	int fd = -1;
+	const int64_t r = p9emu_remote_call_fd(p, nr, a, d1, n1, d2, n2, out,
+	                                       outmax, ret_outlen, &fd);
+
+	if (fd >= 0)
+		(void)close(fd);
+	return r;
 }
 
 /*
  * Send syscall nr with arguments a and the data d1 then d2. Copy at most
  * outmax bytes of the reply data to out, and its length to *ret_outlen.
- * Returns the syscall result. On -1, p->err holds the error.
+ * An fd in the reply goes to *ret_fd, else -1. Returns the syscall
+ * result. On -1, p->err holds the error.
  */
 int64_t
-p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a, const void *d1,
-                  size_t n1, const void *d2, size_t n2, void *out, size_t outmax,
-                  size_t *ret_outlen)
+p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
+                     const void *d1, size_t n1, const void *d2, size_t n2,
+                     void *out, size_t outmax, size_t *ret_outlen, int *ret_fd)
 {
 	struct p9emu_wire_req *q = (struct p9emu_wire_req *)p->msg;
 	uint8_t *data = p->msg + sizeof(*q);
 
 	if (n1 + n2 > P9EMU_WIRE_MAXDATA) {
-		(void)strlcpy(p->err, "p9emu: request too large", sizeof(p->err));
+		(void)strlcpy(p->err, "p9emu: request too large",
+		              sizeof(p->err));
 		return -1;
 	}
 	memset(q, 0, sizeof(*q));
@@ -72,9 +92,11 @@ p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a, const vo
 	int r = p9emu_sock_send(p->srv_fd, p->msg, sizeof(*q) + n1 + n2);
 	ssize_t n = 0;
 	if (r == 0)
-		n = p9emu_sock_recv(p->srv_fd, p->msg, P9EMU_WIRE_MSGMAX);
+		n = p9emu_sock_recv_fd(p->srv_fd, p->msg, P9EMU_WIRE_MSGMAX,
+		                       ret_fd);
 	const struct p9emu_wire_rep *rp = (const struct p9emu_wire_rep *)p->msg;
-	if (r < 0 || n < (ssize_t)sizeof(*rp) || rp->len != (size_t)n - sizeof(*rp)) {
+	if (r < 0 || n < (ssize_t)sizeof(*rp) ||
+	    rp->len != (size_t)n - sizeof(*rp)) {
 		(void)strlcpy(p->err, "p9emu: lost the server", sizeof(p->err));
 		return -1;
 	}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 #include <err.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@
 
 #include "include/fileio.h"
 #include "lib/p9emu.h"
+#include "lib/wire.h"
 #include "banned.h"
 
 /* The trace fd sits above the fds a Plan 9 program uses. */
@@ -33,15 +35,12 @@ fail(int r, const char *what)
 }
 
 static void
-load_binary(const char *path, struct p9emu_layout *ret)
+load_fd(int fd, const char *path, struct p9emu_layout *ret)
 {
 	uint8_t hdr[P9_HDRSZ];
 	struct p9emu_aout a;
 	int r;
 
-	const int fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		err(1, "%s", path);
 	const ssize_t n = pread(fd, hdr, sizeof(hdr), 0);
 	if (n < 0)
 		err(1, "%s", path);
@@ -76,9 +75,27 @@ sock_path(const char *arg)
 	return strdup(buf);
 }
 
+static int
+fd_arg(const char *s)
+{
+	char *end;
+	const long v = strtol(s, &end, 10);
+
+	if (*end != '\0' || v < 0 || v > INT32_MAX)
+		usage();
+	return (int)v;
+}
+
+/* Exec from another p9emu: the binary and the server connection are fds. */
+struct exec_args {
+	int bin_fd;
+	int srv_fd;
+	uint32_t pid;
+};
+
 static void
 init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
-          const char *sock)
+          const char *sock, const struct exec_args *x)
 {
 	memset(p, 0, sizeof(*p));
 	p->brk = l->ebss;
@@ -86,9 +103,19 @@ init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
 	p->text_end = l->text_end;
 	p->srv_fd = -1;
 	p->trace_fd = -1;
-	const int r = p9emu_remote_connect(p, sock);
-	if (r < 0)
-		fail(r, sock);
+	if (x->srv_fd >= 0) {
+		p->msg = malloc(P9EMU_WIRE_MSGMAX);
+		if (p->msg == NULL)
+			err(1, "malloc");
+		if (fcntl(x->srv_fd, F_SETFD, FD_CLOEXEC) < 0)
+			err(1, "server fd");
+		p->srv_fd = x->srv_fd;
+		p->pid = x->pid;
+	} else {
+		const int r = p9emu_remote_connect(p, sock);
+		if (r < 0)
+			fail(r, sock);
+	}
 	if (trace) {
 		p->trace_fd =
 		    fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, TRACE_FD_MIN);
@@ -104,13 +131,23 @@ main(int argc, char *argv[])
 	struct p9emu_layout l;
 	bool trace = false;
 	const char *sock_arg = NULL;
+	struct exec_args x = {.bin_fd = -1, .srv_fd = -1};
 	int ch;
 	int r;
 
-	while ((ch = getopt(argc, argv, "+s:t")) != -1) {
+	while ((ch = getopt(argc, argv, "+c:p:s:tx:")) != -1) {
 		switch (ch) {
+		case 'c':
+			x.srv_fd = fd_arg(optarg);
+			break;
+		case 'p':
+			x.pid = (uint32_t)fd_arg(optarg);
+			break;
 		case 's':
 			sock_arg = optarg;
+			break;
+		case 'x':
+			x.bin_fd = fd_arg(optarg);
 			break;
 		case 't':
 			trace = true;
@@ -121,19 +158,31 @@ main(int argc, char *argv[])
 	}
 	argc -= optind;
 	argv += optind;
-	if (argc < 1)
+	if (argc < 1 || (x.bin_fd >= 0) != (x.srv_fd >= 0))
 		usage();
 
-	load_binary(argv[0], &l);
-	char *sock = sock_path(sock_arg);
-	if (sock == NULL)
-		err(1, "strdup");
-	init_proc(&proc, &l, trace, sock);
-	free(sock);
+	/* Plan 9 processes do not wait for Linux children; the server keeps
+	 * waits. */
+	(void)signal(SIGCHLD, SIG_IGN);
 
-	/* Plan 9 argv[0] is the last path element, as exec gives it in rc. */
-	const char *slash = strrchr(argv[0], '/');
-	argv[0] = slash != NULL ? (char *)slash + 1 : argv[0];
+	char *sock = NULL;
+	if (x.bin_fd >= 0) {
+		load_fd(x.bin_fd, argv[0], &l);
+	} else {
+		const int fd = open(argv[0], O_RDONLY | O_CLOEXEC);
+		if (fd < 0)
+			err(1, "%s", argv[0]);
+		load_fd(fd, argv[0], &l);
+		sock = sock_path(sock_arg);
+		if (sock == NULL)
+			err(1, "strdup");
+		/* From Linux, argv[0] is the last path element, as rc gives it.
+		 */
+		const char *slash = strrchr(argv[0], '/');
+		argv[0] = slash != NULL ? (char *)slash + 1 : argv[0];
+	}
+	init_proc(&proc, &l, trace, sock, &x);
+	free(sock);
 
 	uint8_t *stk;
 	uint64_t sp;
@@ -141,8 +190,7 @@ main(int argc, char *argv[])
 	r = p9emu_stack_map(&stk);
 	if (r < 0)
 		fail(r, "map stack");
-	r = p9emu_stack_build(stk, P9_STKSIZE, argv, (uint32_t)getpid(), &sp,
-	                      &tos);
+	r = p9emu_stack_build(stk, P9_STKSIZE, argv, proc.pid, &sp, &tos);
 	if (r < 0)
 		fail(r, "build stack");
 	p9emu_run(&proc, l.entry, sp, tos);

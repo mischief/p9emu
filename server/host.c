@@ -53,3 +53,13 @@ getcallerpc(void *x)
 	USED(x);
 	return (uintptr)__builtin_return_address(0);
 }
+
+/* drawterm's nsec reads /dev/bintime, which the server has no process for. */
+vlong
+hostnsec(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_REALTIME, &ts);
+	return (vlong)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
