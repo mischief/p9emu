@@ -1,0 +1,22 @@
+# clang-analyzer-unix.Malloc stays off: the analyzer does not model
+# __attribute__((cleanup)), so every early return from a function with a
+# cleanup variable reads as a leak. On a project that uses the cleanup
+# macros, nearly all of its reports are false.
+Checks: >
+  bugprone-*,
+  cert-err34-c,
+  clang-analyzer-*,
+  misc-misplaced-const,
+  misc-redundant-expression,
+  portability-*,
+  -bugprone-easily-swappable-parameters,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling,
+  -clang-analyzer-unix.Malloc
+
+HeaderFilterRegex: '.*'
+FormatStyle: file
+# A GCC build puts GCC-only flags in compile_commands.json, and -Werror
+# makes clang reject them. Ignore them.
+ExtraArgs:
+  - -Wno-unknown-warning-option
+  - -Wno-ignored-optimization-argument

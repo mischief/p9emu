@@ -1,0 +1,44 @@
+.\" SPDX-License-Identifier: ISC
+.Dd $Mdocdate$
+.Dt P9EMU 1
+.Os
+.Sh NAME
+.Nm p9emu
+.Nd run a 9front amd64 binary on Linux
+.Sh SYNOPSIS
+.Nm
+.Op Fl t
+.Ar binary
+.Op Ar arg ...
+.Sh DESCRIPTION
+The
+.Nm
+utility loads a 9front amd64 a.out
+.Ar binary
+and runs it natively.
+Linux syscall user dispatch sends each Plan 9 system call to
+.Nm ,
+which does it with Linux system calls.
+Plan 9 file descriptors are host file descriptors, and file names are
+host paths.
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl t
+Write each system call, its first four arguments and its result to
+standard error.
+.El
+.Sh EXIT STATUS
+The exit status is 0 if the program exits with an empty status string,
+1 if it exits with any other string, and 127 if
+.Nm
+cannot run it.
+.Sh CAVEATS
+.Nm
+needs Linux 6.17 or later for
+.Dv PR_SYS_DISPATCH_INCLUSIVE_ON .
+There is no namespace, no
+.Xr rfork 2
+with
+.Dv RFPROC ,
+no notes, and no directory reads.

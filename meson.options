@@ -1,0 +1,4 @@
+option('tests', type: 'boolean', value: true,
+  description: 'Build test suite and fuzz targets')
+option('p9bin', type: 'string', value: '',
+  description: 'Directory with 9front amd64 binaries (cat, echo) for the run tests')

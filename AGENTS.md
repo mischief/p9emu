@@ -1,0 +1,28 @@
+# AGENTS.md
+
+p9emu runs 9front amd64 a.out binaries on Linux with syscall user
+dispatch. See README.md for the build, tests and file layout.
+
+## Plan 9 ABI notes
+
+- A syscall stub puts the number in BP (RARG), stores the first argument
+  at 8(SP), and runs SYSCALL. Each argument takes one 8-byte slot. An int
+  or long is 32 bits: read only the low half, because the high half can
+  hold garbage.
+- The result goes in AX. On error the stub returns -1, and the process
+  error string holds the message (errstr swaps it with the caller's buffer).
+- At entry, AX holds the Tos address and SP points at argc, then argv[].
+- Text maps from file offset 0, with the header, at 0x200000. Data starts
+  on the next 2 MiB boundary.
+- The stack is at P9_STKTOP, below the ASan shadow, not at the 9front
+  address.
+- References: 9front `sys/src/9/port/sysproc.c` (sysexec),
+  `sys/src/9/pc64/trap.c` (execregs), `sys/src/libc/9syscall`.
+
+## Rules
+
+- Follow CODING_STYLE.md: KNF, no stdio (`banned.h`), TAP tests.
+- Before a commit, `build` and `build-asan` both build with no warnings
+  and pass `meson test`. Run ASan tests with `env -u LD_PRELOAD`.
+- The SIGSYS handler interrupts only Plan 9 code, so it can call libc.
+  Do not add handlers that run Plan 9 code inside the handler.

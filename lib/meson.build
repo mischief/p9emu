@@ -1,0 +1,9 @@
+libp9emu = static_library('p9emu',
+  files('aout.c', 'dir.c', 'load.c', 'sys.c', 'trap.c'),
+  include_directories: p9emu_inc,
+)
+
+libp9emu_dep = declare_dependency(
+  link_with: libp9emu,
+  include_directories: p9emu_inc,
+)
