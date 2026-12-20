@@ -67,11 +67,13 @@ rforkgroups(ulong flag)
 	Fgrp *ofg;
 	Pgrp *opg;
 	Rgrp *org;
+	Egrp *oeg;
 
 	if(waserror())
 		return syserr();
 	if((flag & (P9_RFFDG|P9_RFCFDG)) == (P9_RFFDG|P9_RFCFDG)
 	|| (flag & (P9_RFNAMEG|P9_RFCNAMEG)) == (P9_RFNAMEG|P9_RFCNAMEG)
+	|| (flag & (P9_RFENVG|P9_RFCENVG)) == (P9_RFENVG|P9_RFCENVG)
 	|| (flag & (P9_RFPROC|P9_RFMEM|P9_RFNOWAIT)) != 0)
 		error(Ebadarg);
 	if(flag & (P9_RFFDG|P9_RFCFDG)){
@@ -82,6 +84,7 @@ rforkgroups(ulong flag)
 	if(flag & (P9_RFNAMEG|P9_RFCNAMEG)){
 		opg = up->pgrp;
 		up->pgrp = newpgrp();
+		up->pgrp->noattach = opg->noattach;
 		if(flag & P9_RFNAMEG)
 			pgrpcpy(up->pgrp, opg);
 		closepgrp(opg);
@@ -91,7 +94,15 @@ rforkgroups(ulong flag)
 		up->rgrp = newrgrp();
 		closergrp(org);
 	}
-	/* TODO: RFENVG, RFCENVG and RFNOMNT; drawterm has one environment. */
+	if(flag & (P9_RFENVG|P9_RFCENVG)){
+		oeg = curegrp();
+		up->arg = newegrp();
+		if(flag & P9_RFENVG)
+			envcpy(up->arg, oeg);
+		closeegrp(oeg);
+	}
+	if(flag & P9_RFNOMNT)
+		up->pgrp->noattach = 1;
 	poperror();
 	return 0;
 }
@@ -245,6 +256,8 @@ newbootchild(void)
 	p->rgrp = newrgrp();
 	p->pgrp = newpgrp();
 	pgrpcpy(p->pgrp, bootproc->pgrp);
+	p->arg = newegrp();
+	envcpy(p->arg, bootegrp);
 	p->slash = cclone(bootproc->slash);
 	p->dot = cclone(bootproc->dot);
 	return p;

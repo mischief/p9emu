@@ -20,8 +20,12 @@ execs p9emu on the file and keeps its connection. rc runs commands,
 pipelines and `#!` scripts, and a bind is seen by the children that
 inherit the namespace.
 
-This is a prototype. There is no `RFMEM`, no notes, and no per-process
-`/env` yet.
+Each process has an environment group, shared or copied by `rfork` as
+in 9front. A process started from Linux gets a copy of the boot
+environment: `user`, `sysname`, `cputype`, `objtype`, `service`,
+`rootdir`, and `timezone` from `/adm/timezone/local`.
+
+This is a prototype. There is no `RFMEM` and no notes yet.
 
 ```sh
 p9emu-server [-r root] -s socket &

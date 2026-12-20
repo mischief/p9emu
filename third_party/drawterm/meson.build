@@ -24,7 +24,7 @@ dt_libip = static_library('dtip',
 
 dt_kern_src = files(
   'kern/alloc.c', 'kern/allocb.c', 'kern/chan.c', 'kern/data.c', 'kern/dev.c',
-  'kern/devcons.c', 'kern/devenv.c', 'kern/devip.c',
+  'kern/devcons.c', 'kern/devip.c',
   'kern/devip-posix.c', 'kern/devlfd-posix.c', 'kern/devmnt.c', 'kern/devpipe.c', 'kern/devroot.c',
   'kern/error.c', 'kern/parse.c', 'kern/pgrp.c', 'kern/posix.c',
   'kern/procinit.c', 'kern/qio.c', 'kern/qlock.c', 'kern/rendez.c',

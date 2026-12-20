@@ -1,6 +1,6 @@
 # p9emu server design
 
-Status: stage 1 works without RFMEM, notes and a per-process /env.
+Status: stage 1 works without RFMEM and notes.
 All file syscalls go to the server; there is no fast path yet.
 
 ## Goal

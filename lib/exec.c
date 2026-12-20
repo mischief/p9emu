@@ -45,8 +45,8 @@ exec_open(struct p9emu_proc *p, const char *name)
 
 	if (n >= P9EMU_WIRE_MAXDATA)
 		return (int)fail(p, "file name too long");
-	if (p9emu_remote_call_fd(p, P9_SYS_EXEC, NULL, name, n + 1, NULL, 0, NULL, 0, NULL, &fd) <
-	    0)
+	if (p9emu_remote_call_fd(p, P9_SYS_EXEC, NULL, name, n + 1, NULL, 0,
+	                         NULL, 0, NULL, &fd) < 0)
 		return -1;
 	if (fd < 0)
 		return (int)fail(p, "p9emu: exec reply has no file");
@@ -68,7 +68,8 @@ shebang(struct p9emu_proc *p, char *line, const char *name, struct args *av)
 	if (nl == NULL)
 		return fail(p, "exec header invalid");
 	*nl = '\0';
-	for (char *w = strtok_r(line + 2, " \t", &save); w != NULL; w = strtok_r(NULL, " \t", &save)) {
+	for (char *w = strtok_r(line + 2, " \t", &save); w != NULL;
+	     w = strtok_r(NULL, " \t", &save)) {
 		if (nv.n >= MAXARGS)
 			return fail(p, "too many arguments");
 		nv.v[nv.n++] = w;
@@ -105,7 +106,8 @@ exec_self(struct p9emu_proc *p, int fd, const struct args *av)
 	char spid[16];
 	size_t n = 0;
 
-	if (pass_fd(fd, sbin, sizeof(sbin)) < 0 || pass_fd(p->srv_fd, sfd, sizeof(sfd)) < 0)
+	if (pass_fd(fd, sbin, sizeof(sbin)) < 0 ||
+	    pass_fd(p->srv_fd, sfd, sizeof(sfd)) < 0)
 		_exit(127);
 	(void)snprintf(spid, sizeof(spid), "%u", p->pid);
 	hv[n++] = "p9emu";
@@ -147,7 +149,8 @@ p9emu_exec(struct p9emu_proc *p, const char *name, char *const *argv)
 		fd = exec_open(p, name);
 		if (fd < 0)
 			return -1;
-		const ssize_t n = pread(fd, line[depth % MAXINTERP], SHEBANG_MAX - 1, 0);
+		const ssize_t n =
+		    pread(fd, line[depth % MAXINTERP], SHEBANG_MAX - 1, 0);
 		if (n < 2) {
 			(void)close(fd);
 			return fail(p, "exec header invalid");
@@ -165,12 +168,13 @@ p9emu_exec(struct p9emu_proc *p, const char *name, char *const *argv)
 	}
 
 	if (pread(fd, hdr, sizeof(hdr), 0) != (ssize_t)sizeof(hdr) ||
-	    p9emu_aout_parse(hdr, sizeof(hdr), &a) < 0 || p9emu_aout_layout(&a, &l) < 0) {
+	    p9emu_aout_parse(hdr, sizeof(hdr), &a) < 0 ||
+	    p9emu_aout_layout(&a, &l) < 0) {
 		(void)close(fd);
 		return fail(p, "exec header invalid");
 	}
-	if (p9emu_remote_call(p, P9EMU_WIRE_EXECCOMMIT, NULL, NULL, 0, NULL, 0, NULL, 0, NULL) <
-	    0) {
+	if (p9emu_remote_call(p, P9EMU_WIRE_EXECCOMMIT, NULL, NULL, 0, NULL, 0,
+	                      NULL, 0, NULL) < 0) {
 		(void)close(fd);
 		return -1;
 	}

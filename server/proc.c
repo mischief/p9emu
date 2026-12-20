@@ -31,6 +31,7 @@ setgroups(Proc *p, ulong flag)
 	}
 	if(flag & (P9_RFNAMEG|P9_RFCNAMEG)){
 		p->pgrp = newpgrp();
+		p->pgrp->noattach = up->pgrp->noattach;
 		if(flag & P9_RFNAMEG)
 			pgrpcpy(p->pgrp, up->pgrp);
 	}else{
@@ -43,7 +44,16 @@ setgroups(Proc *p, ulong flag)
 		incref(&up->rgrp->ref);
 		p->rgrp = up->rgrp;
 	}
-	/* TODO: RFENVG, RFCENVG and RFNOMNT; drawterm has one environment. */
+	if(flag & (P9_RFENVG|P9_RFCENVG)){
+		p->arg = newegrp();
+		if(flag & P9_RFENVG)
+			envcpy(p->arg, curegrp());
+	}else{
+		p->arg = curegrp();
+		incref(&((Egrp*)p->arg)->ref);
+	}
+	if(flag & P9_RFNOMNT)
+		p->pgrp->noattach = 1;
 	p->slash = cclone(up->slash);
 	p->dot = cclone(up->dot);
 }
@@ -261,6 +271,7 @@ connexit(Conn *c)
 	closefgrp(p->fgrp);
 	closepgrp(p->pgrp);
 	closergrp(p->rgrp);
+	closeegrp(p->arg);
 	cclose(p->slash);
 	cclose(p->dot);
 	free(p);

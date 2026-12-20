@@ -41,6 +41,12 @@ void startconn(Conn *c);
 Conn *newconn(int fd);
 int syserr(void);
 
+/* devenv.c: a client Proc keeps its Egrp in Proc.arg. */
+extern Egrp *bootegrp;
+Egrp *curegrp(void);
+Egrp *newegrp(void);
+void envset(Egrp *eg, char *name, char *val);
+
 /* proc.c */
 vlong forkproc(Conn *c, ulong flag, int *ret_fd);
 vlong execopen(char *name, uchar *buf, int *ret_fd);

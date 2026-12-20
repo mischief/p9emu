@@ -7,7 +7,7 @@ srv_args = ['-DPTHREAD', '-D_THREAD_SAFE', '-D_REENTRANT', '-fno-sanitize-trap=a
 srv_opts = ['c_std=gnu11', 'warning_level=1', 'werror=true']
 
 # devfs.c is a changed drawterm file: it builds with drawterm's flags.
-dt_kern = static_library('dtkern', dt_kern_src, 'devfs.c',
+dt_kern = static_library('dtkern', dt_kern_src, 'devenv.c', 'devfs.c',
   include_directories: dt_inc,
   c_args: dt_args,
   override_options: dt_opts,

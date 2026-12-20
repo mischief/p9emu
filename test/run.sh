@@ -76,6 +76,26 @@ union)
 	out=$(run "$bin/rc" -c "bind -a /root$tmp/u /bin; cat /bin/hello") || exit 1
 	[ "$out" = x ]
 	;;
+env-boot)
+	out=$(run "$bin/rc" -c 'echo $objtype; date >/dev/null && echo date') || exit 1
+	[ "$(echo $out)" = "amd64 date" ]
+	;;
+env-group)
+	# A child shares the environment; rfork e gives it a copy.
+	out=$(run "$bin/rc" -c '@{echo 2 >/env/y}; @{rfork e; echo 3 >/env/y; cat /env/y}; cat /env/y') || exit 1
+	[ "$(echo $out)" = "3 2" ] || { echo "$out"; exit 1; }
+	;;
+env-private)
+	# Each process from Linux gets a copy of the boot environment.
+	run "$bin/rc" -c 'echo leak > /env/p9emutest' || exit 1
+	out=$(run "$bin/rc" -c 'cat /env/p9emutest >[2]/dev/null || echo missing') || exit 1
+	[ "$out" = missing ] || { echo "$out"; exit 1; }
+	;;
+nomnt)
+	# rfork m blocks attach in the child and in later new namespaces.
+	out=$(run "$bin/rc" -c "@{rfork nm; bind '#U' /mnt >[2]/dev/null; echo \$status; @{rfork n; bind '#U' /mnt >[2]/dev/null; echo \$status}}; bind '#U' /mnt && echo ok") || exit 1
+	[ "$(echo $out)" = "bind bind ok" ] || { echo "$out"; exit 1; }
+	;;
 *)
 	echo "unknown case $case_"
 	exit 1
