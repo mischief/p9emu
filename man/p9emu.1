@@ -53,5 +53,10 @@ needs Linux 6.17 or later for
 There is no
 .Xr rfork 2
 with
-.Dv RFMEM ,
-and no notes.
+.Dv RFMEM .
+.Pp
+SIGINT posts the note
+.Ql interrupt
+to the process, and SIGALRM implements
+.Xr alarm 2 .
+An ignored SIGINT stays ignored.

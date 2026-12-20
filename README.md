@@ -25,7 +25,12 @@ in 9front. A process started from Linux gets a copy of the boot
 environment: `user`, `sysname`, `cputype`, `objtype`, `service`,
 `rootdir`, and `timezone` from `/adm/timezone/local`.
 
-This is a prototype. There is no `RFMEM` and no notes yet.
+Notes work as in 9front: `notify`, `noted`, `alarm`, and the notes the
+server posts, such as `sys: write on closed pipe`. SIGINT is the note
+`interrupt`, and a fault in Plan 9 code is a `sys: trap` note. A wait
+message names the process, as in 9front.
+
+This is a prototype. There is no `RFMEM` yet.
 
 ```sh
 p9emu-server [-r root] -s socket &

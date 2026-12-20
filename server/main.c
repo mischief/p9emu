@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 /* p9emu server: holds the namespaces of the emulated processes. */
 #include "u.h"
+#include <signal.h>
 #include "lib.h"
 #include "dat.h"
 #include "fns.h"
@@ -86,6 +87,25 @@ bootns(char *root)
 	bootenv();
 }
 
+static void
+onusr2(int sig)
+{
+	USED(sig);
+}
+
+/* SIGUSR2 interrupts a blocked host call in a connection thread. */
+static void
+setupsig(void)
+{
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof sa);
+	sa.sa_handler = onusr2;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGUSR2, &sa, nil);
+	signal(SIGPIPE, SIG_IGN);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -119,6 +139,7 @@ main(int argc, char **argv)
 	chandevinit();
 	quotefmtinstall();
 	bootproc = up;
+	setupsig();
 	bootns(root);
 	lfd = p9emu_sock_listen(sock);
 	if(lfd < 0)

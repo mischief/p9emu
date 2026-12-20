@@ -62,7 +62,7 @@ fd2path(int fd, char *buf, uint n)
 
 /* rfork without RFPROC: replace this process's groups, as sysrfork does. */
 static int
-rforkgroups(ulong flag)
+rforkgroups(Conn *c, ulong flag)
 {
 	Fgrp *ofg;
 	Pgrp *opg;
@@ -96,9 +96,9 @@ rforkgroups(ulong flag)
 	}
 	if(flag & (P9_RFENVG|P9_RFCENVG)){
 		oeg = curegrp();
-		up->arg = newegrp();
+		c->egrp = newegrp();
 		if(flag & P9_RFENVG)
-			envcpy(up->arg, oeg);
+			envcpy(c->egrp, oeg);
 		closeegrp(oeg);
 	}
 	if(flag & P9_RFNOMNT)
@@ -126,7 +126,7 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 	case P9_SYS_EXEC:
 		return s1 ? execopen(s1, out, outfd) : badarg();
 	case P9EMU_WIRE_EXECCOMMIT:
-		return execcommit();
+		return execcommit(s1);
 	case P9_SYS_EXITS:
 		setexits(c, s1 ? s1 : "");
 		return 0;
@@ -203,7 +203,7 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 	case P9_SYS_RFORK:
 		if((ulong)q->a[0] & P9_RFPROC)
 			return forkproc(c, (ulong)q->a[0], outfd);
-		return rforkgroups((ulong)q->a[0]);
+		return rforkgroups(c, (ulong)q->a[0]);
 	default:
 		snprint(up->syserrstr, ERRMAX, "p9emu server: syscall %ud not implemented", q->nr);
 		return -1;
@@ -247,7 +247,7 @@ hello(Conn *c)
 
 /* A process started from Linux: a copy of the boot namespace. */
 static Proc*
-newbootchild(void)
+newbootchild(Conn *c)
 {
 	Proc *p;
 
@@ -256,8 +256,9 @@ newbootchild(void)
 	p->rgrp = newrgrp();
 	p->pgrp = newpgrp();
 	pgrpcpy(p->pgrp, bootproc->pgrp);
-	p->arg = newegrp();
-	envcpy(p->arg, bootegrp);
+	p->arg = c;
+	c->egrp = newegrp();
+	envcpy(c->egrp, bootegrp);
 	p->slash = cclone(bootproc->slash);
 	p->dot = cclone(bootproc->dot);
 	return p;
@@ -270,13 +271,14 @@ connproc(void *v)
 	Wreq *q;
 	ssize_t n;
 	uint outlen;
-	int outfd;
+	int outfd, infd;
 	vlong r;
 
 	c = v;
+	c->thr = pthread_self();
 	if(c->proc == nil){
 		_setproc(bootproc);
-		c->proc = newbootchild();
+		c->proc = newbootchild(c);
 		c->start = hostnsec();
 		_setproc(c->proc);
 		if(hello(c) < 0)
@@ -285,17 +287,29 @@ connproc(void *v)
 		_setproc(c->proc);
 	q = (Wreq*)c->in;
 	for(;;){
-		n = p9emu_sock_recv(c->fd, c->in, P9EMU_WIRE_MSGMAX);
-		if(n < (ssize_t)sizeof *q || q->len != n - sizeof *q)
+		n = p9emu_sock_recv_fd(c->fd, c->in, P9EMU_WIRE_MSGMAX, &infd);
+		if(n < (ssize_t)sizeof *q || q->len != n - sizeof *q){
+			if(infd >= 0)
+				close(infd);
 			break;
+		}
 		outlen = 0;
 		outfd = -1;
-		r = dispatch(c, q, (char*)(q + 1), (char*)c->in + n, c->out + sizeof(Wrep),
-			&outlen, &outfd);
+		if(q->nr == P9EMU_WIRE_NOTEFD)
+			r = notestart(c, infd);
+		else{
+			if(infd >= 0)
+				close(infd);
+			notebegin(c, q->flags, q->seq);
+			r = dispatch(c, q, (char*)(q + 1), (char*)c->in + n,
+				c->out + sizeof(Wrep), &outlen, &outfd);
+			noteend(c);
+		}
 		if(reply(c, r, outlen, outfd) < 0)
 			break;
 	}
 out:
+	notestop(c);
 	connexit(c);
 	close(c->fd);
 	free(c->in);
@@ -311,6 +325,7 @@ newconn(int fd)
 
 	c = mallocz(sizeof *c, 1);
 	c->fd = fd;
+	c->notefd = -1;
 	c->in = malloc(P9EMU_WIRE_MSGMAX);
 	c->out = malloc(P9EMU_WIRE_MSGMAX);
 	if(c->in == nil || c->out == nil)

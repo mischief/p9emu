@@ -54,7 +54,15 @@ on_sigsys(int sig, siginfo_t *si, void *ctx)
 	if (si->si_code != SYS_USER_DISPATCH)
 		die("SIGSYS not from syscall user dispatch");
 	memcpy(arg, (const void *)(uintptr_t)(g[REG_RSP] + 8), sizeof(arg));
-	g[REG_RAX] = (greg_t)p9emu_syscall(cur, (uint64_t)g[REG_RBP], arg);
+	cur->uc = uc;
+	const int64_t r = p9emu_syscall(cur, (uint64_t)g[REG_RBP], arg);
+	cur->uc = NULL;
+	if (cur->regs_set)
+		cur->regs_set = 0;
+	else
+		g[REG_RAX] = (greg_t)r;
+	p9emu_note_block();
+	p9emu_note_deliver(cur, uc);
 }
 
 static void
@@ -73,6 +81,7 @@ setup_signal(void)
 	sa.sa_sigaction = on_sigsys;
 	sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
 	(void)sigemptyset(&sa.sa_mask);
+	(void)sigaddset(&sa.sa_mask, SIGIO);
 	if (sigaction(SIGSYS, &sa, NULL) < 0)
 		die("sigaction SIGSYS failed");
 
@@ -101,6 +110,7 @@ p9emu_run(struct p9emu_proc *p, uint64_t entry, uint64_t sp, uint64_t tos)
 {
 	cur = p;
 	setup_signal();
+	p9emu_note_init(p);
 	p9emu_trap_enable(p);
 
 	/* execregs: Tos in AX, argc at sp, and R14 and R15 zero. */

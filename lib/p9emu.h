@@ -23,7 +23,8 @@
 #define P9_STKTOP UINT64_C(0x70000000)
 #define P9_STKSIZE UINT64_C(0x1000000)
 
-#define P9_ERRMAX 128u
+#define P9_ERRMAX 128
+#define P9_NNOTE 5u
 
 /* Size of struct Tos on amd64, and the offset of its pid field. */
 #define P9_TOS_SIZE 72u
@@ -57,6 +58,19 @@ struct p9emu_proc {
 	int srv_fd;   /* connection to the server */
 	uint8_t *msg; /* P9EMU_WIRE_MSGMAX bytes for requests and replies */
 	int trace_fd; /* -1: no syscall trace */
+
+	/* Notes. The signal handlers change these. */
+	int note_fd;          /* note socket to the server */
+	uint32_t seq;         /* count of server requests */
+	volatile int in_call; /* a server request is out */
+	uint64_t notify;      /* handler from notify(2), or 0 */
+	int notified;         /* the handler runs */
+	uint64_t noteureg;    /* Ureg of the running handler */
+	int nnote;
+	char note[P9_NNOTE][P9_ERRMAX];
+	char lastnote[P9_ERRMAX];
+	void *uc;     /* ucontext of the current syscall */
+	int regs_set; /* the syscall set all registers in uc */
 };
 
 /* aout.c */
@@ -94,6 +108,17 @@ int64_t p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 void p9emu_trap_enable(struct p9emu_proc *p);
 _Noreturn void p9emu_run(struct p9emu_proc *p, uint64_t entry, uint64_t sp,
                          uint64_t tos);
+
+/* note.c */
+void p9emu_note_init(struct p9emu_proc *p);
+int p9emu_note_post(struct p9emu_proc *p, const char *msg);
+void p9emu_note_drain(struct p9emu_proc *p);
+void p9emu_note_deliver(struct p9emu_proc *p, void *uc);
+int64_t p9emu_noted(struct p9emu_proc *p, void *uc, int32_t arg);
+int64_t p9emu_alarm(struct p9emu_proc *p, uint32_t ms);
+int p9emu_note_register(struct p9emu_proc *p);
+_Noreturn void p9emu_exits(struct p9emu_proc *p, const char *msg);
+void p9emu_note_block(void);
 
 /* exec.c */
 int64_t p9emu_exec(struct p9emu_proc *p, const char *name, char *const *argv);

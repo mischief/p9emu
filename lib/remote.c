@@ -81,6 +81,12 @@ p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 	}
 	memset(q, 0, sizeof(*q));
 	q->nr = nr;
+	q->seq = ++p->seq;
+	/* After in_call, a note signal asks the server to interrupt seq. */
+	p->in_call = 1;
+	__atomic_signal_fence(__ATOMIC_SEQ_CST);
+	if (p->nnote > 0 && !p->notified)
+		q->flags |= P9EMU_WIRE_FNOTE;
 	q->len = (uint32_t)(n1 + n2);
 	if (a != NULL)
 		memcpy(q->a, a, sizeof(q->a));
@@ -94,6 +100,10 @@ p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 	if (r == 0)
 		n = p9emu_sock_recv_fd(p->srv_fd, p->msg, P9EMU_WIRE_MSGMAX,
 		                       ret_fd);
+	__atomic_signal_fence(__ATOMIC_SEQ_CST);
+	p->in_call = 0;
+	if (p->note_fd >= 0)
+		p9emu_note_drain(p);
 	const struct p9emu_wire_rep *rp = (const struct p9emu_wire_rep *)p->msg;
 	if (r < 0 || n < (ssize_t)sizeof(*rp) ||
 	    rp->len != (size_t)n - sizeof(*rp)) {

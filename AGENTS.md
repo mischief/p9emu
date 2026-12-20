@@ -40,3 +40,8 @@ dispatch. See README.md for the build, tests and file layout.
 - fork and exec run inside the SIGSYS handler. Linux clears syscall user
   dispatch on both, and execve keeps SIGSYS blocked: the new image
   unblocks it, and a fork child calls `p9emu_trap_enable` again.
+- SIGINT and SIGALRM can arrive inside the SIGSYS handler: their handler
+  must stay async-signal-safe. SIGIO is blocked there; the client reads
+  the note socket after each reply.
+- A fault outside Plan 9 text keeps the default action, so a bug in the
+  emulator still dumps core.

@@ -16,9 +16,20 @@ struct Wq {
 	char *msg;
 };
 
-/* A client connection: one Plan 9 process. */
+/* A client connection: one Plan 9 process. Its Proc.arg points here. */
 struct Conn {
 	int fd;
+	Egrp *egrp;
+
+	/* The note socket, and its thread that reads interrupt requests. */
+	int notefd;
+	pthread_t notethr;
+	int hasnotethr;
+	pthread_t thr;	/* runs the requests */
+	Lock notelk;
+	int insyscall;	/* under notelk, with curseq and intrseq */
+	ulong curseq;
+	ulong intrseq;
 	uchar *in;
 	uchar *out;
 	Proc *proc;
@@ -41,16 +52,22 @@ void startconn(Conn *c);
 Conn *newconn(int fd);
 int syserr(void);
 
-/* devenv.c: a client Proc keeps its Egrp in Proc.arg. */
+/* devenv.c */
 extern Egrp *bootegrp;
 Egrp *curegrp(void);
 Egrp *newegrp(void);
 void envset(Egrp *eg, char *name, char *val);
 
+/* note.c */
+int notestart(Conn *c, int fd);
+void notestop(Conn *c);
+void notebegin(Conn *c, ulong flags, ulong seq);
+void noteend(Conn *c);
+
 /* proc.c */
 vlong forkproc(Conn *c, ulong flag, int *ret_fd);
 vlong execopen(char *name, uchar *buf, int *ret_fd);
-int execcommit(void);
+int execcommit(char *name);
 void setexits(Conn *c, char *msg);
 vlong await(Conn *c, char *buf, long n);
 void connexit(Conn *c);

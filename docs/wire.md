@@ -27,7 +27,8 @@ end with NUL. An int argument is sign-extended to 64 bits.
 | pipe | reply two int32 fds |
 | rfork | a0 flags, without RFPROC |
 | exec | data name; reply fd (SCM_RIGHTS): a memfd with the file. Changes nothing |
-| execcommit | data name; closes the OCEXEC fds before the client execs |
+| execcommit | data name; closes the OCEXEC fds and names the process |
+| notefd | request fd: the client's end of its note socket |
 | rfork | a0 flags with RFPROC; ret child pid; reply fd: the child's connection |
 | exits | data status; the server keeps it for the wait message |
 | await | a0 count; reply wait message, as await(2) |
@@ -35,3 +36,19 @@ end with NUL. An int argument is sign-extended to 64 bits.
 HELLO (1000) is the first message on a connection from `p9emu`. It
 carries fds 0, 1 and 2 with SCM_RIGHTS. Its ret is the Plan 9 pid.
 A connection that a parent got from rfork has no HELLO.
+
+## Notes
+
+Each process has a note socket, a SOCK_SEQPACKET pair. The client sends
+its end with NOTEFD (1002) after HELLO, and a fork child sends a new one
+before it runs. On the socket:
+
+- The server sends a note as a string, from `postnote`. The client gets
+  SIGIO, or reads the socket after its next reply.
+- The client sends `struct p9emu_wire_intr` with the seq of the request
+  that a note signal interrupted. If the server still runs that request,
+  it sets `notepending` and wakes the process, as 9front's `postnote`
+  does.
+
+A request has the flag FNOTE when the client has a note to deliver. The
+server then sets `notepending` before it runs the request.

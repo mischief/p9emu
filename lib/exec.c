@@ -102,12 +102,14 @@ exec_self(struct p9emu_proc *p, int fd, const struct args *av)
 {
 	static const char *hv[MAXARGS + 16];
 	char sfd[16];
+	char snote[16];
 	char sbin[16];
 	char spid[16];
 	size_t n = 0;
 
 	if (pass_fd(fd, sbin, sizeof(sbin)) < 0 ||
-	    pass_fd(p->srv_fd, sfd, sizeof(sfd)) < 0)
+	    pass_fd(p->srv_fd, sfd, sizeof(sfd)) < 0 ||
+	    pass_fd(p->note_fd, snote, sizeof(snote)) < 0)
 		_exit(127);
 	(void)snprintf(spid, sizeof(spid), "%u", p->pid);
 	hv[n++] = "p9emu";
@@ -115,6 +117,8 @@ exec_self(struct p9emu_proc *p, int fd, const struct args *av)
 	hv[n++] = sbin;
 	hv[n++] = "-c";
 	hv[n++] = sfd;
+	hv[n++] = "-n";
+	hv[n++] = snote;
 	hv[n++] = "-p";
 	hv[n++] = spid;
 	if (p->trace_fd >= 0)
@@ -123,6 +127,13 @@ exec_self(struct p9emu_proc *p, int fd, const struct args *av)
 	for (size_t i = 0; i < av->n; i++)
 		hv[n++] = av->v[i];
 	hv[n] = NULL;
+	/* The real path keeps the process name p9emu. */
+	static char self[4096];
+	const ssize_t sn = readlink("/proc/self/exe", self, sizeof(self) - 1);
+	if (sn > 0) {
+		self[sn] = '\0';
+		(void)execve(self, (char *const *)hv, environ);
+	}
 	(void)execve("/proc/self/exe", (char *const *)hv, environ);
 	_exit(127);
 }
@@ -173,8 +184,8 @@ p9emu_exec(struct p9emu_proc *p, const char *name, char *const *argv)
 		(void)close(fd);
 		return fail(p, "exec header invalid");
 	}
-	if (p9emu_remote_call(p, P9EMU_WIRE_EXECCOMMIT, NULL, NULL, 0, NULL, 0,
-	                      NULL, 0, NULL) < 0) {
+	if (p9emu_remote_call(p, P9EMU_WIRE_EXECCOMMIT, NULL, name,
+	                      strlen(name) + 1, NULL, 0, NULL, 0, NULL) < 0) {
 		(void)close(fd);
 		return -1;
 	}

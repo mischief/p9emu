@@ -94,7 +94,42 @@ env-private)
 nomnt)
 	# rfork m blocks attach in the child and in later new namespaces.
 	out=$(run "$bin/rc" -c "@{rfork nm; bind '#U' /mnt >[2]/dev/null; echo \$status; @{rfork n; bind '#U' /mnt >[2]/dev/null; echo \$status}}; bind '#U' /mnt && echo ok") || exit 1
-	[ "$(echo $out)" = "bind bind ok" ] || { echo "$out"; exit 1; }
+	case $(echo $out) in "bind "*": bind bind "*": bind ok") ;; *) echo "$out"; exit 1 ;; esac
+	;;
+note-pipe)
+	# The server posts "sys: write on closed pipe" to the writer.
+	out=$(run "$bin/rc" -c 'seq 1 1000000 | sed 1q >/dev/null; echo $status') || exit 1
+	case $out in "seq "*": sys: write on closed pipe pc=0x"*) ;; *) echo "$out"; exit 1 ;; esac
+	;;
+note-sigint)
+	# Job control: the job gets its own process group, and sh does not
+	# start it with SIGINT ignored.
+	set -m
+	cp "$(dirname "$0")/p9/notes.c" "$tmp/notes.c" || exit 1
+	run "$bin/rc" -c "cd /root$tmp && 6c notes.c && 6l -o notes notes.6" || exit 1
+	mkfifo "$tmp/fifo" || exit 1
+	exec 3<>"$tmp/fifo"
+	for m in block stdin; do
+		"$emu" -s "$sock" "$bin/rc" -c "fn sigint { echo caught }; /root$tmp/notes $m; echo after" \
+			<&3 > "$tmp/out" &
+		c=$!
+		for i in $(seq 50); do grep -q ready "$tmp/out" && break; sleep 0.1; done
+		kill -INT -$c
+		for i in $(seq 50); do kill -0 $c 2>/dev/null || break; sleep 0.1; done
+		kill -KILL -$c 2>/dev/null
+		exp="ready note: interrupt read interrupted: interrupted caught after "
+		[ "$(tr '\n' ' ' < "$tmp/out")" = "$exp" ] || { echo "$m:"; cat "$tmp/out"; exit 1; }
+	done
+	;;
+note-cc)
+	# Build a test program with 9front's compiler, then check alarm and faults.
+	cp "$(dirname "$0")/p9/notes.c" "$tmp/notes.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /root$tmp && 6c notes.c && 6l -o notes notes.6 &&
+		./notes alarm; ./notes fault; echo \$status") || exit 1
+	exp="note: alarm
+sleep interrupted: interrupted
+note: sys: trap: fault write addr=0x8 pc=0x"
+	case $out in "$exp"*"notes "*": fault handled") ;; *) echo "$out"; exit 1 ;; esac
 	;;
 *)
 	echo "unknown case $case_"

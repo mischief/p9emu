@@ -24,11 +24,27 @@
 /* After exec has the binary: close the OCEXEC fds. data is the name. */
 #define P9EMU_WIRE_EXECCOMMIT 1001u
 
+/*
+ * The client's end of its note socket, sent with SCM_RIGHTS. On it the
+ * server sends notes as strings, and the client sends a p9emu_wire_intr.
+ */
+#define P9EMU_WIRE_NOTEFD 1002u
+
+/* The client has a note to deliver: interrupt this request. */
+#define P9EMU_WIRE_FNOTE 1u
+
 /* A request: then len bytes of data. Strings in the data end with NUL. */
 struct p9emu_wire_req {
 	uint32_t nr;
 	uint32_t len;
+	uint32_t flags;
+	uint32_t seq; /* request count, for p9emu_wire_intr */
 	uint64_t a[P9EMU_WIRE_NARG];
+};
+
+/* Interrupt request seq, if the server still runs it. */
+struct p9emu_wire_intr {
+	uint32_t seq;
 };
 
 /* A reply: then len bytes of data. err is set when ret is -1. */

@@ -19,7 +19,7 @@ enum {
 static Lock waitlk;
 
 static void
-setgroups(Proc *p, ulong flag)
+setgroups(Conn *nc, Proc *p, ulong flag)
 {
 	if(flag & P9_RFFDG)
 		p->fgrp = dupfgrp(up->fgrp);
@@ -45,12 +45,12 @@ setgroups(Proc *p, ulong flag)
 		p->rgrp = up->rgrp;
 	}
 	if(flag & (P9_RFENVG|P9_RFCENVG)){
-		p->arg = newegrp();
+		nc->egrp = newegrp();
 		if(flag & P9_RFENVG)
-			envcpy(p->arg, curegrp());
+			envcpy(nc->egrp, curegrp());
 	}else{
-		p->arg = curegrp();
-		incref(&((Egrp*)p->arg)->ref);
+		nc->egrp = curegrp();
+		incref(&nc->egrp->ref);
 	}
 	if(flag & P9_RFNOMNT)
 		p->pgrp->noattach = 1;
@@ -84,16 +84,18 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 		return -1;
 	}
 	p = newproc();
+	nc = newconn(sv[0]);
 	if(waserror()){
 		close(sv[0]);
 		close(sv[1]);
 		return syserr();
 	}
-	setgroups(p, flag);
+	setgroups(nc, p, flag);
 	poperror();
 
-	nc = newconn(sv[0]);
 	nc->proc = p;
+	p->arg = nc;
+	kstrcpy(p->text, up->text, KNAMELEN);
 	nc->start = hostnsec();
 	lock(&waitlk);
 	if((flag & P9_RFNOWAIT) == 0){
@@ -150,12 +152,17 @@ execopen(char *name, uchar *buf, int *ret_fd)
 
 /* Exec goes ahead: close the fds opened with OCEXEC. */
 int
-execcommit(void)
+execcommit(char *name)
 {
 	Fgrp *f;
 	Chan *c;
+	char *e;
 	int i;
 
+	if(name != nil){
+		e = strrchr(name, '/');
+		kstrcpy(up->text, e != nil ? e+1 : name, KNAMELEN);
+	}
 	f = up->fgrp;
 	for(i = 0; i <= f->maxfd; i++){
 		c = f->fd[i];
@@ -240,13 +247,18 @@ connexit(Conn *c)
 	Conn *ch;
 	Wq *w;
 	Proc *p;
-	char *msg;
+	char *msg, *st;
 	ulong ms;
 
 	p = c->proc;
 	ms = (hostnsec() - c->start) / 1000000;
-	msg = smprint("%d %lud %lud %lud %q", p->pid, 0UL, 0UL, ms,
-		c->exitmsg != nil ? c->exitmsg : "killed");
+	/* As in 9front's pexit: a status names the process. */
+	st = nil;
+	if(c->exitmsg == nil || c->exitmsg[0] != 0)
+		st = smprint("%s %lud: %s", p->text, p->pid,
+			c->exitmsg != nil ? c->exitmsg : "killed");
+	msg = smprint("%d %lud %lud %lud %q", p->pid, 0UL, 0UL, ms, st != nil ? st : "");
+	free(st);
 
 	lock(&waitlk);
 	for(ch = c->child; ch != nil; ch = ch->sib)
@@ -271,7 +283,7 @@ connexit(Conn *c)
 	closefgrp(p->fgrp);
 	closepgrp(p->pgrp);
 	closergrp(p->rgrp);
-	closeegrp(p->arg);
+	closeegrp(c->egrp);
 	cclose(p->slash);
 	cclose(p->dot);
 	free(p);

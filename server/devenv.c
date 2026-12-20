@@ -386,7 +386,7 @@ curegrp(void)
 {
 	if(up == nil || up->kp || up->arg == nil)
 		return bootegrp;
-	return up->arg;
+	return ((Conn*)up->arg)->egrp;
 }
 
 Egrp*

@@ -90,12 +90,13 @@ fd_arg(const char *s)
 struct exec_args {
 	int bin_fd;
 	int srv_fd;
+	int note_fd;
 	uint32_t pid;
 };
 
 static void
 init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
-          const char *sock, const struct exec_args *x)
+          const char *sock, const struct exec_args *x, const char *name)
 {
 	memset(p, 0, sizeof(*p));
 	p->brk = l->ebss;
@@ -103,6 +104,7 @@ init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
 	p->text_end = l->text_end;
 	p->srv_fd = -1;
 	p->trace_fd = -1;
+	p->note_fd = -1;
 	if (x->srv_fd >= 0) {
 		p->msg = malloc(P9EMU_WIRE_MSGMAX);
 		if (p->msg == NULL)
@@ -110,11 +112,20 @@ init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
 		if (fcntl(x->srv_fd, F_SETFD, FD_CLOEXEC) < 0)
 			err(1, "server fd");
 		p->srv_fd = x->srv_fd;
+		p->note_fd = x->note_fd;
 		p->pid = x->pid;
 	} else {
-		const int r = p9emu_remote_connect(p, sock);
+		int r = p9emu_remote_connect(p, sock);
 		if (r < 0)
 			fail(r, sock);
+		r = p9emu_note_register(p);
+		if (r < 0)
+			fail(r, "note socket");
+		/* The server names the process after the binary. */
+		if (p9emu_remote_call(p, P9EMU_WIRE_EXECCOMMIT, NULL, name,
+		                      strlen(name) + 1, NULL, 0, NULL, 0,
+		                      NULL) < 0)
+			errx(1, "%s", p->err);
 	}
 	if (trace) {
 		p->trace_fd =
@@ -131,12 +142,15 @@ main(int argc, char *argv[])
 	struct p9emu_layout l;
 	bool trace = false;
 	const char *sock_arg = NULL;
-	struct exec_args x = {.bin_fd = -1, .srv_fd = -1};
+	struct exec_args x = {.bin_fd = -1, .srv_fd = -1, .note_fd = -1};
 	int ch;
 	int r;
 
-	while ((ch = getopt(argc, argv, "+c:p:s:tx:")) != -1) {
+	while ((ch = getopt(argc, argv, "+c:n:p:s:tx:")) != -1) {
 		switch (ch) {
+		case 'n':
+			x.note_fd = fd_arg(optarg);
+			break;
 		case 'c':
 			x.srv_fd = fd_arg(optarg);
 			break;
@@ -181,7 +195,7 @@ main(int argc, char *argv[])
 		const char *slash = strrchr(argv[0], '/');
 		argv[0] = slash != NULL ? (char *)slash + 1 : argv[0];
 	}
-	init_proc(&proc, &l, trace, sock, &x);
+	init_proc(&proc, &l, trace, sock, &x, argv[0]);
 	free(sock);
 
 	uint8_t *stk;

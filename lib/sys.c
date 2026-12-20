@@ -352,7 +352,12 @@ sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 		(void)close(p->srv_fd);
 		p->srv_fd = cfd;
 		p->pid = (uint32_t)r;
+		p->nnote = 0;
+		p->notified = 0;
+		p->noteureg = 0;
 		set_tos_pid(p->pid);
+		if (p9emu_note_register(p) < 0)
+			_exit(127);
 		p9emu_trap_enable(p);
 		return 0;
 	}
@@ -404,20 +409,7 @@ sys_errstr(struct p9emu_proc *p, const uint64_t *a)
 static int64_t
 sys_exits(struct p9emu_proc *p, const uint64_t *a)
 {
-	const char *msg = arg_ptr(a[0]);
-	const char *m = msg != NULL ? msg : "";
-	const size_t n = strnlen(m, P9_ERRMAX - 1);
-	char buf[P9_ERRMAX];
-
-	memcpy(buf, m, n);
-	buf[n] = '\0';
-	(void)p9emu_remote_call(p, P9_SYS_EXITS, NULL, buf, n + 1, NULL, 0,
-	                        NULL, 0, NULL);
-	if (n == 0)
-		exit(0);
-	if (p->trace_fd >= 0)
-		p9emu_dprintf(p->trace_fd, "p9emu: exits: %s\n", msg);
-	exit(1);
+	p9emu_exits(p, arg_ptr(a[0]));
 }
 
 /* brk_ sets the end of the bss and heap. It never goes below the loaded bss. */
@@ -450,19 +442,33 @@ sys_sleep(struct p9emu_proc *p, const uint64_t *a)
 		(void)sched_yield();
 		return 0;
 	}
-	const struct timespec ts = {.tv_sec = ms / 1000,
-	                            .tv_nsec = (ms % 1000) * 1000000L};
-	(void)nanosleep(&ts, NULL);
+	struct timespec ts = {.tv_sec = ms / 1000,
+	                      .tv_nsec = (ms % 1000) * 1000000L};
+	while (nanosleep(&ts, &ts) < 0 && errno == EINTR)
+		if (p->nnote > 0 && !p->notified)
+			return fail_str(p, "interrupted");
 	return 0;
 }
 
-/* TODO: notes. A handler is accepted and never called. */
+/* notify(2): the handler gets (Ureg*, char*). */
 static int64_t
 sys_notify(struct p9emu_proc *p, const uint64_t *a)
 {
-	(void)p;
-	(void)a;
+	p->notify = a[0];
 	return 0;
+}
+
+static int64_t
+sys_noted(struct p9emu_proc *p, const uint64_t *a)
+{
+	return p9emu_noted(p, p->uc, arg_int(a[0]));
+}
+
+/* alarm(ms): a note "alarm" after ms. Returns the time left of the last. */
+static int64_t
+sys_alarm(struct p9emu_proc *p, const uint64_t *a)
+{
+	return p9emu_alarm(p, (uint32_t)arg_int(a[0]));
 }
 
 static int64_t
@@ -482,7 +488,7 @@ static const struct sys_entry systab[P9_NSYS] = {
     [P9_SYS_CHDIR] = {"chdir", sys_chdir},
     [P9_SYS_CLOSE] = {"close", sys_close},
     [P9_SYS_DUP] = {"dup", sys_dup},
-    [P9_SYS_ALARM] = {"alarm", NULL},
+    [P9_SYS_ALARM] = {"alarm", sys_alarm},
     [P9_SYS_EXEC] = {"exec", sys_exec},
     [P9_SYS_EXITS] = {"exits", sys_exits},
     [P9_SYS_OPEN] = {"open", sys_open},
@@ -494,7 +500,7 @@ static const struct sys_entry systab[P9_NSYS] = {
     [P9_SYS_BRK] = {"brk_", sys_brk},
     [P9_SYS_REMOVE] = {"remove", sys_remove},
     [P9_SYS_NOTIFY] = {"notify", sys_notify},
-    [P9_SYS_NOTED] = {"noted", NULL},
+    [P9_SYS_NOTED] = {"noted", sys_noted},
     [P9_SYS_RENDEZVOUS] = {"rendezvous", NULL},
     [P9_SYS_UNMOUNT] = {"unmount", sys_unmount},
     [P9_SYS_SEEK] = {"seek", sys_seek},

@@ -1,5 +1,5 @@
 libp9emu = static_library('p9emu',
-  files('aout.c', 'exec.c', 'load.c', 'remote.c', 'sock.c', 'sys.c', 'trap.c'),
+  files('aout.c', 'exec.c', 'load.c', 'note.c', 'remote.c', 'sock.c', 'sys.c', 'trap.c'),
   include_directories: p9emu_inc,
 )
 
