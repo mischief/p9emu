@@ -6,32 +6,42 @@ ISC License — see [LICENSE](LICENSE)
 Run 9front amd64 binaries on Linux. p9emu maps the a.out at the
 addresses the 9front kernel uses and runs it natively. Linux syscall user
 dispatch (`PR_SYS_DISPATCH_INCLUSIVE_ON`, Linux 6.17 or later) sends each
-syscall from the Plan 9 text to a SIGSYS handler, which does the call
-with Linux syscalls.
+syscall from the Plan 9 text to a SIGSYS handler.
 
-This is a prototype. Plan 9 fds are host fds, and names are host paths.
-There is no namespace, no `rfork(RFPROC)`, no notes, and no directory
-reads. Filters such as cat, wc, sed, grep, tr, sort, awk and sha1sum work.
+Syscalls on names, fds and the namespace go to `p9emu-server`, which runs
+drawterm's copy of the Plan 9 kernel file code (chan.c, pgrp.c,
+sysfile.c, devmnt.c and others). One client connection is one Plan 9
+process. See [docs/design.md](docs/design.md) and
+[docs/wire.md](docs/wire.md).
+
+This is a prototype. There is no `rfork(RFPROC)`, `exec`, notes, or
+per-process `/env` yet.
 
 ```sh
-p9emu [-t] binary [arg ...]
+p9emu-server [-r root] -s socket &
+p9emu [-t] [-s socket] binary [arg ...]
 ```
 
-`-t` writes each syscall and its result to standard error.
+`root` is a host directory with a 9front tree (default
+`~/.local/share/p9emu/root`); the server binds it on `/`, and the host
+root on `/root`. `-t` writes each syscall and its result to standard
+error. The binary is still a host path.
 
 ## Build
 
 ```sh
-meson setup build -Dp9bin=/path/to/9front/amd64/bin
+meson setup build -Dp9root=$HOME/.local/share/p9emu/root
 meson compile -C build
 meson test -C build
 ```
 
-The `run-*` tests need 9front `cat` and `echo` in the `p9bin` directory,
-and skip without them. To get them from a 9front ISO:
+The `run-*` tests need a 9front root in `p9root`, and skip without one.
+To make one from a 9front ISO:
 
 ```sh
-isoinfo -i 9front.amd64.iso -x /AMD64/BIN/CAT > cat
+mkdir -p root && cd root
+7z x 9front.amd64.iso amd64 rc lib adm sys/lib sys/include
+mkdir -p bin dev env fd mnt n net proc root srv tmp
 ```
 
 ASan + UBSan:
@@ -55,6 +65,9 @@ on the a.out header parser.
 | `lib/aout.c` | a.out header parse and segment layout, as sysexec does it |
 | `lib/load.c` | map text, data and bss; build the stack with Tos and argv |
 | `lib/trap.c` | SIGSYS handler, syscall user dispatch, jump to the entry point |
-| `lib/sys.c` | syscall table and handlers |
-| `lib/dir.c` | pack a Dir in the form stat(2) returns |
-| `src/main.c` | command line |
+| `lib/sys.c` | syscall table; local handlers and calls to the server |
+| `lib/remote.c`, `lib/sock.c` | connection to the server |
+| `lib/wire.h`, `lib/p9sys.h` | message format; Plan 9 syscall numbers and flags |
+| `src/main.c` | client command line |
+| `server/` | server: boot namespace, one thread for each connection |
+| `third_party/drawterm/` | unchanged drawterm kern, libc and libip (MIT) |

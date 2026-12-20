@@ -8,6 +8,7 @@
 .Sh SYNOPSIS
 .Nm
 .Op Fl t
+.Op Fl s Ar socket
 .Ar binary
 .Op Ar arg ...
 .Sh DESCRIPTION
@@ -17,13 +18,25 @@ utility loads a 9front amd64 a.out
 .Ar binary
 and runs it natively.
 Linux syscall user dispatch sends each Plan 9 system call to
-.Nm ,
-which does it with Linux system calls.
-Plan 9 file descriptors are host file descriptors, and file names are
-host paths.
+.Nm .
+Calls on file names, file descriptors and the name space go to
+.Nm p9emu-server ,
+which keeps the Plan 9 name space of each process.
+The
+.Ar binary
+is a host path.
 .Pp
 The options are as follows:
 .Bl -tag -width Ds
+.It Fl s Ar socket
+Connect to the server at
+.Ar socket .
+Without
+.Fl s ,
+use
+.Ev P9EMU_SOCK ,
+then
+.Pa $XDG_RUNTIME_DIR/p9emu.sock .
 .It Fl t
 Write each system call, its first four arguments and its result to
 standard error.
@@ -37,8 +50,10 @@ cannot run it.
 .Nm
 needs Linux 6.17 or later for
 .Dv PR_SYS_DISPATCH_INCLUSIVE_ON .
-There is no namespace, no
+There is no
 .Xr rfork 2
 with
 .Dv RFPROC ,
-no notes, and no directory reads.
+no
+.Xr exec 2 ,
+and no notes.

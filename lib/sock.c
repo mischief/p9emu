@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: ISC
+#include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include "include/useful.h"
+#include "lib/sock.h"
+#include "banned.h"
+
+#define MAXFDS 4u
+
+static int
+sock_addr(const char *path, struct sockaddr_un *sa)
+{
+	memset(sa, 0, sizeof(*sa));
+	sa->sun_family = AF_UNIX;
+	if (strlcpy(sa->sun_path, path, sizeof(sa->sun_path)) >= sizeof(sa->sun_path))
+		return -ENAMETOOLONG;
+	return 0;
+}
+
+int
+p9emu_sock_listen(const char *path)
+{
+	struct sockaddr_un sa;
+
+	ASSERT_RETURN(path != NULL, -EINVAL);
+	const int r = sock_addr(path, &sa);
+	if (r < 0)
+		return r;
+	const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return -errno;
+	(void)unlink(path);
+	if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0 || listen(fd, 64) < 0) {
+		const int e = errno;
+		(void)close(fd);
+		return -e;
+	}
+	return fd;
+}
+
+int
+p9emu_sock_accept(int lfd)
+{
+	for (;;) {
+		const int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);
+		if (fd >= 0)
+			return fd;
+		if (errno != EINTR && errno != ECONNABORTED)
+			return -errno;
+	}
+}
+
+int
+p9emu_sock_connect(const char *path)
+{
+	struct sockaddr_un sa;
+
+	ASSERT_RETURN(path != NULL, -EINVAL);
+	const int r = sock_addr(path, &sa);
+	if (r < 0)
+		return r;
+	const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+	if (fd < 0)
+		return -errno;
+	if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+		const int e = errno;
+		(void)close(fd);
+		return -e;
+	}
+	return fd;
+}
+
+ssize_t
+p9emu_sock_recv(int fd, void *buf, size_t n)
+{
+	for (;;) {
+		const ssize_t r = recv(fd, buf, n, MSG_TRUNC);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r < 0)
+			return -errno;
+		/* MSG_TRUNC gives the full length on Linux: a longer message is an error. */
+		if ((size_t)r > n)
+			return -EMSGSIZE;
+		return r;
+	}
+}
+
+int
+p9emu_sock_send(int fd, const void *buf, size_t n)
+{
+	for (;;) {
+		const ssize_t r = send(fd, buf, n, MSG_NOSIGNAL);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r < 0)
+			return -errno;
+		return (size_t)r == n ? 0 : -EMSGSIZE;
+	}
+}
+
+int
+p9emu_sock_send_fds(int fd, const void *buf, size_t n, const int *fds, unsigned nfds)
+{
+	union {
+		char buf[CMSG_SPACE(MAXFDS * sizeof(int))];
+		struct cmsghdr align;
+	} u;
+	struct iovec iov = {.iov_base = (void *)(uintptr_t)buf, .iov_len = n};
+	struct msghdr mh;
+
+	ASSERT_RETURN(nfds > 0 && nfds <= MAXFDS, -EINVAL);
+	memset(&mh, 0, sizeof(mh));
+	memset(&u, 0, sizeof(u));
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	mh.msg_control = u.buf;
+	mh.msg_controllen = CMSG_SPACE(nfds * sizeof(int));
+	struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+	cm->cmsg_level = SOL_SOCKET;
+	cm->cmsg_type = SCM_RIGHTS;
+	cm->cmsg_len = CMSG_LEN(nfds * sizeof(int));
+	memcpy(CMSG_DATA(cm), fds, nfds * sizeof(int));
+	for (;;) {
+		const ssize_t r = sendmsg(fd, &mh, MSG_NOSIGNAL);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r < 0)
+			return -errno;
+		return (size_t)r == n ? 0 : -EMSGSIZE;
+	}
+}
+
+static void
+close_fds(struct cmsghdr *cm)
+{
+	const size_t n = (cm->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+
+	for (size_t i = 0; i < n; i++) {
+		int f;
+		memcpy(&f, CMSG_DATA(cm) + i * sizeof(int), sizeof(f));
+		(void)close(f);
+	}
+}
+
+ssize_t
+p9emu_sock_recv_fds(int fd, void *buf, size_t n, int *fds, unsigned nfds)
+{
+	union {
+		char buf[CMSG_SPACE(MAXFDS * sizeof(int))];
+		struct cmsghdr align;
+	} u;
+	struct iovec iov = {.iov_base = buf, .iov_len = n};
+	struct msghdr mh;
+
+	ASSERT_RETURN(nfds > 0 && nfds <= MAXFDS, -EINVAL);
+	memset(&mh, 0, sizeof(mh));
+	mh.msg_iov = &iov;
+	mh.msg_iovlen = 1;
+	mh.msg_control = u.buf;
+	mh.msg_controllen = sizeof(u.buf);
+	ssize_t r;
+	do {
+		r = recvmsg(fd, &mh, MSG_CMSG_CLOEXEC);
+	} while (r < 0 && errno == EINTR);
+	if (r < 0)
+		return -errno;
+	struct cmsghdr *cm = CMSG_FIRSTHDR(&mh);
+	if (cm == NULL)
+		return -EBADMSG;
+	if (cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS ||
+	    cm->cmsg_len != CMSG_LEN(nfds * sizeof(int)) || (mh.msg_flags & MSG_CTRUNC)) {
+		if (cm->cmsg_type == SCM_RIGHTS)
+			close_fds(cm);
+		return -EBADMSG;
+	}
+	memcpy(fds, CMSG_DATA(cm), nfds * sizeof(int));
+	return r;
+}

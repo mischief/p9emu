@@ -82,9 +82,10 @@ p9emu_run(struct p9emu_proc *p, uint64_t entry, uint64_t sp, uint64_t tos)
 {
 	cur = p;
 	setup_signal();
-	if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_INCLUSIVE_ON, P9_UTZERO,
-	          p->text_end - P9_UTZERO, 0) < 0)
-		die("PR_SET_SYSCALL_USER_DISPATCH failed: needs Linux 6.17 or later");
+	if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_INCLUSIVE_ON,
+	          P9_UTZERO, p->text_end - P9_UTZERO, 0) < 0)
+		die("PR_SET_SYSCALL_USER_DISPATCH failed: needs Linux 6.17 or "
+		    "later");
 
 	/* execregs: Tos in AX, argc at sp, and R14 and R15 zero. */
 	__asm__ volatile("mov %%rsi, %%rsp\n\t"

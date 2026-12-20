@@ -42,7 +42,8 @@ test_parse(void *arg)
 	(void)arg;
 	cat_header(h);
 	CHECK(p9emu_aout_parse(h, sizeof(h), &a) == 0, "parse cat header");
-	CHECK(a.text == 0x41b5 && a.data == 0xad0 && a.bss == 0x408, "segment sizes");
+	CHECK(a.text == 0x41b5 && a.data == 0xad0 && a.bss == 0x408,
+	      "segment sizes");
 	CHECK(a.syms == 0x2b8b && a.pcsz == 0xc48, "symbol sizes");
 	CHECK(a.entry == 0x20016a, "64-bit entry");
 	return 0;
@@ -56,7 +57,8 @@ test_parse_bad(void *arg)
 
 	(void)arg;
 	cat_header(h);
-	CHECK(p9emu_aout_parse(h, P9_HDRSZ - 1, &a) == -ENOEXEC, "short header");
+	CHECK(p9emu_aout_parse(h, P9_HDRSZ - 1, &a) == -ENOEXEC,
+	      "short header");
 	put_be32(h, 0x01eb); /* 386 */
 	CHECK(p9emu_aout_parse(h, sizeof(h), &a) == -ENOEXEC, "wrong magic");
 	CHECK(p9emu_aout_parse(NULL, sizeof(h), &a) == -EINVAL, "NULL buffer");

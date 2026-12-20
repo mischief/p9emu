@@ -24,7 +24,8 @@ p9emu_map_fixed(uint64_t addr, size_t len, int prot, int flags, int fd)
 
 	if (p == MAP_FAILED)
 		return NULL;
-	/* Kernels older than 4.17 ignore the flag and can place the map elsewhere. */
+	/* Kernels older than 4.17 ignore the flag and can place the map
+	 * elsewhere. */
 	if (p != want) {
 		(void)munmap(p, len);
 		errno = EEXIST;
@@ -39,7 +40,8 @@ read_full(int fd, uint8_t *buf, size_t len, off_t off)
 	size_t done = 0;
 
 	while (done < len) {
-		const ssize_t n = pread(fd, buf + done, len - done, off + (off_t)done);
+		const ssize_t n =
+		    pread(fd, buf + done, len - done, off + (off_t)done);
 		if (n < 0 && errno == EINTR)
 			continue;
 		if (n < 0)
@@ -69,14 +71,15 @@ p9emu_load(int fd, const struct p9emu_aout *a, const struct p9emu_layout *l)
 		return -ENOEXEC;
 
 	const size_t tsz = p9emu_pg_round(l->text_end - P9_UTZERO);
-	if (p9emu_map_fixed(P9_UTZERO, tsz, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd) == NULL)
+	if (p9emu_map_fixed(P9_UTZERO, tsz, PROT_READ | PROT_EXEC, MAP_PRIVATE,
+	                    fd) == NULL)
 		return -errno;
 
 	const size_t dsz = l->ebss - l->adata;
 	if (dsz == 0)
 		return 0;
 	uint8_t *d = p9emu_map_fixed(l->adata, dsz, PROT_READ | PROT_WRITE,
-	                       MAP_PRIVATE | MAP_ANONYMOUS, -1);
+	                             MAP_PRIVATE | MAP_ANONYMOUS, -1);
 	if (d == NULL)
 		return -errno;
 	return read_full(fd, d, a->data, (off_t)(P9_HDRSZ + a->text));
@@ -88,7 +91,8 @@ p9emu_stack_map(uint8_t **ret_base)
 	ASSERT_RETURN(ret_base != NULL, -EINVAL);
 
 	uint8_t *p = p9emu_map_fixed(P9_STKTOP - P9_STKSIZE, P9_STKSIZE,
-	                       PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1);
+	                             PROT_READ | PROT_WRITE,
+	                             MAP_PRIVATE | MAP_ANONYMOUS, -1);
 	if (p == NULL)
 		return -errno;
 	*ret_base = p;
@@ -111,7 +115,8 @@ p9emu_stack_build(uint8_t *base, size_t size, char *const *argv, uint32_t pid,
 	size_t nbytes = 0;
 	for (; argv[argc] != NULL; argc++) {
 		nbytes += strlen(argv[argc]) + 1;
-		if (nbytes > ARG_MAX_BYTES || argc >= ARG_MAX_BYTES / sizeof(uint64_t))
+		if (nbytes > ARG_MAX_BYTES ||
+		    argc >= ARG_MAX_BYTES / sizeof(uint64_t))
 			return -E2BIG;
 	}
 	const size_t need = P9_TOS_SIZE + nbytes + 8 * (argc + 2) + 8;

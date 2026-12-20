@@ -1,36 +1,50 @@
 #!/bin/sh
-# Run one 9front binary under p9emu: run.sh CASE P9EMU BINDIR.
-# Exits 77 (skip) if BINDIR does not have the binary.
-case_=$1 emu=$2 bin=$3
-[ -n "$bin" ] || bin=${P9EMU_BIN:-}
+# Run one 9front binary under p9emu with its own server:
+# run.sh CASE P9EMU SERVER ROOT. Exits 77 (skip) without a 9front root.
+case_=$1 emu=$2 srv=$3 root=${4:-${P9EMU_ROOT:-}}
+[ -n "$root" ] && [ -d "$root/amd64/bin" ] || { echo "no 9front root in '$root'"; exit 77; }
+bin=$root/amd64/bin
 tmp=$(mktemp -d) || exit 1
-trap 'rm -rf "$tmp"' EXIT
+sock=$tmp/sock
+"$srv" -r "$root" -s "$sock" 2> "$tmp/server.log" &
+spid=$!
+trap 'kill $spid 2>/dev/null; rm -rf "$tmp"' EXIT
 
-need() {
-	[ -n "$bin" ] && [ -f "$bin/$1" ] || { echo "no $1 in '$bin'"; exit 77; }
+# Wait for the socket, up to 5 s.
+i=0
+while [ ! -S "$sock" ]; do
+	i=$((i + 1))
+	[ $i -gt 500 ] && { echo "server did not start"; cat "$tmp/server.log"; exit 1; }
+	kill -0 $spid 2>/dev/null || { echo "server died"; cat "$tmp/server.log"; exit 1; }
+	sleep 0.01
+done
+
+run() {
+	"$emu" -s "$sock" "$@"
 }
 
 case $case_ in
 cat-stdin)
-	need cat
-	out=$(printf 'hello\nworld\n' | "$emu" "$bin/cat") || exit 1
+	out=$(printf 'hello\nworld\n' | run "$bin/cat") || exit 1
 	[ "$out" = "$(printf 'hello\nworld')" ]
 	;;
 cat-file)
-	need cat
-	head -c 100000 /dev/urandom > "$tmp/in"
-	"$emu" "$bin/cat" "$tmp/in" "$tmp/in" > "$tmp/out" || exit 1
+	# Host files are under /root in the namespace.
+	head -c 200000 /dev/urandom > "$tmp/in"
+	run "$bin/cat" "/root$tmp/in" "/root$tmp/in" > "$tmp/out" || exit 1
 	cat "$tmp/in" "$tmp/in" | cmp -s - "$tmp/out"
 	;;
 cat-missing)
-	need cat
-	"$emu" "$bin/cat" "$tmp/none" 2> "$tmp/err" && exit 1
-	grep -q "can't open $tmp/none: file does not exist" "$tmp/err"
+	run "$bin/cat" /nonexistent 2> "$tmp/err" && exit 1
+	grep -q "can't open /nonexistent: '/nonexistent' does not exist" "$tmp/err"
 	;;
 echo)
-	need echo
-	out=$("$emu" "$bin/echo" -n a 'b c') || exit 1
+	out=$(run "$bin/echo" -n a 'b c') || exit 1
 	[ "$out" = "a b c" ]
+	;;
+ls-root)
+	out=$(run "$bin/ls" -d /amd64 /rc/lib/rcmain) || exit 1
+	[ "$out" = "$(printf '/amd64\n/rc/lib/rcmain')" ]
 	;;
 *)
 	echo "unknown case $case_"

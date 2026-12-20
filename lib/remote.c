@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: ISC
+/* The client end of the connection to the server. */
+#include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <unistd.h>
+
+#include "include/useful.h"
+#include "lib/p9emu.h"
+#include "lib/sock.h"
+#include "lib/wire.h"
+#include "banned.h"
+
+int
+p9emu_remote_connect(struct p9emu_proc *p, const char *path)
+{
+	ASSERT_RETURN(p != NULL && path != NULL, -EINVAL);
+
+	p->msg = malloc(P9EMU_WIRE_MSGMAX);
+	if (p->msg == NULL)
+		return -ENOMEM;
+	const int fd = p9emu_sock_connect(path);
+	if (fd < 0)
+		return fd;
+
+	const struct p9emu_wire_req q = {.nr = P9EMU_WIRE_HELLO, .a = {(uint64_t)getpid()}};
+	const int fds[3] = {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO};
+	struct p9emu_wire_rep rp;
+	int r = p9emu_sock_send_fds(fd, &q, sizeof(q), fds, 3);
+	if (r == 0) {
+		const ssize_t n = p9emu_sock_recv(fd, &rp, sizeof(rp));
+		r = n < 0 ? (int)n : n != sizeof(rp) || rp.ret != 0 ? -EPROTO : 0;
+	}
+	if (r < 0) {
+		(void)close(fd);
+		return r;
+	}
+	p->srv_fd = fd;
+	return 0;
+}
+
+/*
+ * Send syscall nr with arguments a and the data d1 then d2. Copy at most
+ * outmax bytes of the reply data to out, and its length to *ret_outlen.
+ * Returns the syscall result. On -1, p->err holds the error.
+ */
+int64_t
+p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a, const void *d1,
+                  size_t n1, const void *d2, size_t n2, void *out, size_t outmax,
+                  size_t *ret_outlen)
+{
+	struct p9emu_wire_req *q = (struct p9emu_wire_req *)p->msg;
+	uint8_t *data = p->msg + sizeof(*q);
+
+	if (n1 + n2 > P9EMU_WIRE_MAXDATA) {
+		(void)strlcpy(p->err, "p9emu: request too large", sizeof(p->err));
+		return -1;
+	}
+	memset(q, 0, sizeof(*q));
+	q->nr = nr;
+	q->len = (uint32_t)(n1 + n2);
+	if (a != NULL)
+		memcpy(q->a, a, sizeof(q->a));
+	if (n1 > 0)
+		memcpy(data, d1, n1);
+	if (n2 > 0)
+		memcpy(data + n1, d2, n2);
+
+	int r = p9emu_sock_send(p->srv_fd, p->msg, sizeof(*q) + n1 + n2);
+	ssize_t n = 0;
+	if (r == 0)
+		n = p9emu_sock_recv(p->srv_fd, p->msg, P9EMU_WIRE_MSGMAX);
+	const struct p9emu_wire_rep *rp = (const struct p9emu_wire_rep *)p->msg;
+	if (r < 0 || n < (ssize_t)sizeof(*rp) || rp->len != (size_t)n - sizeof(*rp)) {
+		(void)strlcpy(p->err, "p9emu: lost the server", sizeof(p->err));
+		return -1;
+	}
+	if (rp->ret < 0) {
+		memcpy(p->err, rp->err, sizeof(p->err));
+		p->err[sizeof(p->err) - 1] = '\0';
+		return -1;
+	}
+	const size_t len = rp->len < outmax ? rp->len : outmax;
+	if (len > 0)
+		memcpy(out, p->msg + sizeof(*rp), len);
+	if (ret_outlen != NULL)
+		*ret_outlen = len;
+	return rp->ret;
+}

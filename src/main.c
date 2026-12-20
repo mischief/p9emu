@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: ISC
 #include <err.h>
 #include <errno.h>
-#include <grp.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <fcntl.h>
-#include <pwd.h>
 #include <unistd.h>
 
 #include "include/fileio.h"
@@ -21,7 +20,8 @@
 static _Noreturn void
 usage(void)
 {
-	p9emu_dprintf(STDERR_FILENO, "usage: p9emu [-t] binary [arg ...]\n");
+	p9emu_dprintf(STDERR_FILENO,
+	              "usage: p9emu [-t] [-s socket] binary [arg ...]\n");
 	exit(2);
 }
 
@@ -57,21 +57,41 @@ load_binary(const char *path, struct p9emu_layout *ret)
 	(void)close(fd);
 }
 
-static void
-init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace)
+/* The server socket: -s, then $P9EMU_SOCK, then $XDG_RUNTIME_DIR/p9emu.sock. */
+static char *
+sock_path(const char *arg)
 {
-	const struct passwd *pw = getpwuid(getuid());
-	const struct group *gr = getgrgid(getgid());
+	const char *env = getenv("P9EMU_SOCK");
+	const char *run = getenv("XDG_RUNTIME_DIR");
+	char buf[256];
 
+	if (arg != NULL)
+		return strdup(arg);
+	if (env != NULL && env[0] != '\0')
+		return strdup(env);
+	if (run == NULL || run[0] == '\0')
+		errx(1, "no server socket: use -s, or set P9EMU_SOCK or "
+		        "XDG_RUNTIME_DIR");
+	(void)snprintf(buf, sizeof(buf), "%s/p9emu.sock", run);
+	return strdup(buf);
+}
+
+static void
+init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
+          const char *sock)
+{
 	memset(p, 0, sizeof(*p));
 	p->brk = l->ebss;
 	p->bss = l->ebss;
 	p->text_end = l->text_end;
-	p->user = pw != NULL ? strdup(pw->pw_name) : NULL;
-	p->group = gr != NULL ? strdup(gr->gr_name) : NULL;
+	p->srv_fd = -1;
 	p->trace_fd = -1;
+	const int r = p9emu_remote_connect(p, sock);
+	if (r < 0)
+		fail(r, sock);
 	if (trace) {
-		p->trace_fd = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, TRACE_FD_MIN);
+		p->trace_fd =
+		    fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, TRACE_FD_MIN);
 		if (p->trace_fd < 0)
 			err(1, "dup trace fd");
 	}
@@ -83,11 +103,15 @@ main(int argc, char *argv[])
 	static struct p9emu_proc proc;
 	struct p9emu_layout l;
 	bool trace = false;
+	const char *sock_arg = NULL;
 	int ch;
 	int r;
 
-	while ((ch = getopt(argc, argv, "+t")) != -1) {
+	while ((ch = getopt(argc, argv, "+s:t")) != -1) {
 		switch (ch) {
+		case 's':
+			sock_arg = optarg;
+			break;
 		case 't':
 			trace = true;
 			break;
@@ -101,7 +125,11 @@ main(int argc, char *argv[])
 		usage();
 
 	load_binary(argv[0], &l);
-	init_proc(&proc, &l, trace);
+	char *sock = sock_path(sock_arg);
+	if (sock == NULL)
+		err(1, "strdup");
+	init_proc(&proc, &l, trace, sock);
+	free(sock);
 
 	/* Plan 9 argv[0] is the last path element, as exec gives it in rc. */
 	const char *slash = strrchr(argv[0], '/');
@@ -113,7 +141,8 @@ main(int argc, char *argv[])
 	r = p9emu_stack_map(&stk);
 	if (r < 0)
 		fail(r, "map stack");
-	r = p9emu_stack_build(stk, P9_STKSIZE, argv, (uint32_t)getpid(), &sp, &tos);
+	r = p9emu_stack_build(stk, P9_STKSIZE, argv, (uint32_t)getpid(), &sp,
+	                      &tos);
 	if (r < 0)
 		fail(r, "build stack");
 	p9emu_run(&proc, l.entry, sp, tos);

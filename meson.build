@@ -57,7 +57,9 @@ endforeach
 
 p9emu_inc = include_directories('.')
 
+subdir('third_party/drawterm')
 subdir('lib')
+subdir('server')
 subdir('src')
 subdir('man')
 

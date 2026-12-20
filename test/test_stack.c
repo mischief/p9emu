@@ -40,7 +40,8 @@ test_build(void *arg)
 	for (unsigned i = 0; i < 3; i++) {
 		const char *s = (const char *)word(sp + 8 + 8 * i);
 		CHECK(strcmp(s, argv[i]) == 0, "argv string");
-		CHECK((uintptr_t)s < tos && (uintptr_t)s > sp, "string between sp and Tos");
+		CHECK((uintptr_t)s < tos && (uintptr_t)s > sp,
+		      "string between sp and Tos");
 	}
 	CHECK(word(sp + 32) == 0, "argv ends with nil");
 	free(base);
@@ -60,7 +61,8 @@ test_too_big(void *arg)
 	CHECK(big != NULL && base != NULL, "malloc");
 	memset(big, 'x', STK - 1);
 	big[STK - 1] = '\0';
-	CHECK(p9emu_stack_build(base, STK, argv, 1, &sp, &tos) == -E2BIG, "args do not fit");
+	CHECK(p9emu_stack_build(base, STK, argv, 1, &sp, &tos) == -E2BIG,
+	      "args do not fit");
 	free(base);
 	free(big);
 	return 0;

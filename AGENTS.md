@@ -19,6 +19,17 @@ dispatch. See README.md for the build, tests and file layout.
 - References: 9front `sys/src/9/port/sysproc.c` (sysexec),
   `sys/src/9/pc64/trap.c` (execregs), `sys/src/libc/9syscall`.
 
+## Server
+
+- `server/` uses drawterm's headers and Plan 9 C. Include `u.h` first:
+  system headers before it redefine `_XOPEN_SOURCE`. After `lib.h`,
+  `long` is `int` and `listen` is `pm_listen`, so socket code lives in
+  `lib/sock.c`.
+- Do not change files in `third_party/drawterm/`. Replace a file in
+  `server/` and drop it from `third_party/drawterm/meson.build`.
+- The `sys*` wrappers in drawterm's sysfile.c put the error in
+  `up->syserrstr`, and assert that no error label is set when they start.
+
 ## Rules
 
 - Follow CODING_STYLE.md: KNF, no stdio (`banned.h`), TAP tests.

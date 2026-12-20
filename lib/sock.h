@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: ISC
+/* Unix socket helpers for the client and the server. Return -errno on error. */
+#ifndef P9EMU_SOCK_H
+#define P9EMU_SOCK_H
+
+#include <stddef.h>
+#include <sys/types.h>
+
+int p9emu_sock_listen(const char *path);
+int p9emu_sock_accept(int lfd);
+int p9emu_sock_connect(const char *path);
+
+/* One message each. recv returns 0 when the peer has closed. */
+ssize_t p9emu_sock_recv(int fd, void *buf, size_t n);
+int p9emu_sock_send(int fd, const void *buf, size_t n);
+
+/* A message with exactly nfds fds. The received fds are close-on-exec. */
+int p9emu_sock_send_fds(int fd, const void *buf, size_t n, const int *fds, unsigned nfds);
+ssize_t p9emu_sock_recv_fds(int fd, void *buf, size_t n, int *fds, unsigned nfds);
+
+#endif /* P9EMU_SOCK_H */
