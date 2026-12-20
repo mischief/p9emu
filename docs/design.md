@@ -1,0 +1,130 @@
+# p9emu server design
+
+Status: proposal. The current code runs one process with host paths and
+no server.
+
+## Goal
+
+Run 9front amd64 binaries on Linux with Plan 9 semantics where possible.
+The namespace is the main one. A process can mount a file over
+`/bin/x`, then fork and exec a child. The child inherits the namespace,
+and sees the mounted file, not the file below it.
+
+Host paths are not a namespace. So every name lookup must go through one
+place that holds the per-process namespaces: the server.
+
+## Processes
+
+- **Client**: one Linux process for each Plan 9 process. It holds the
+  loaded a.out, its memory, and the SIGSYS handler. User code runs
+  natively, as now.
+- **Server**: one Linux process for each p9emu instance, like wineserver.
+  It holds what Plan 9 processes share: process groups (Pgrp, Fgrp,
+  Egrp, Rgrp), chans, mounts, devices, notes, and wait records. Clients
+  find it by a socket path. The first client starts it if no server
+  is running.
+
+The server runs kernel code from drawterm's `kern/`: chan.c, pgrp.c,
+sysfile.c, devmnt.c, devpipe.c, devenv.c, devcons.c, devroot.c, and
+devfs-posix.c for host files. drawterm already runs this code on POSIX
+threads, with `up` from thread-local storage. drawterm has no devproc,
+devsrv or devdup; these come from 9front port/. Where 9front port/ is
+newer, take the 9front version.
+
+Each Plan 9 process has one server thread. The client sends a syscall
+to it, and the thread runs the kernel code with `up` set to that
+process. A syscall that blocks (a pipe read, a 9p reply, `await`)
+blocks only that thread. `postnote` interrupts a blocked syscall the
+same way the 9front kernel does.
+
+## What goes where
+
+**Server**: each syscall that looks up a name, or changes the
+namespace or the fd table:
+
+- `open`, `create`, `stat`, `wstat`, `remove`, `chdir`, `fd2path`
+- `bind`, `mount`, `unmount`, `fversion`, `fauth`
+- `exec`: the namespace resolves the binary
+- `rfork`, `dup`, `close`, `pipe`
+- `await`, `notify`, `noted`, `rendezvous`, `alarm`, `sleep`
+- reads of a directory, so that union directories merge
+
+**Client**: `brk_`, segments, `errstr`, `exits` (with a message to the
+server), and the semaphores (`semacquire`, `semrelease`). A semaphore is
+a word in process memory, so a futex can do it, also on memory that
+`RFMEM` shares.
+
+**Either**: `pread`, `pwrite` and `seek` on an open fd. See the fast path.
+
+## Staged plan
+
+1. Every file syscall goes to the server, with reads and writes. The
+   semantics come first. The tests are rc, bind, mount, rfork and exec.
+2. Fast path: if a chan is a host file (devfs), the server passes a host
+   fd with `SCM_RIGHTS`. The client then does `pread`, `pwrite` and `seek`
+   with no IPC.
+
+The fast path keeps Plan 9 semantics. A mount changes how names resolve,
+and does not change an open chan: I/O on a chan always goes to the
+device that opened it. So I/O on an open host file can skip the server.
+
+## Process creation
+
+- `rfork(RFPROC)`: the client forks. The child connects to the server and
+  names its parent and the rfork flags. The server then shares or copies
+  the groups as `sysrfork` does (RFNAMEG, RFCNAMEG, RFFDG, RFCFDG, RFENVG,
+  RFCENVG, RFREND, RFNOTEG, RFNOWAIT).
+- `RFMEM`: data and bss are on a shared memfd in both processes. The
+  stack stays private, as in Plan 9. The loader must map data and bss
+  from a memfd from the start, so that a later `RFMEM` can share them.
+- `exec`: the server resolves the name, checks the header, and returns a
+  host fd for the binary. If the binary is not a host file (for example,
+  on a 9p mount), the server sends its bytes and the client loads them
+  into anonymous memory. The Pgrp does not change.
+
+## Boot
+
+The server starts with the kernel devices only: `#/`, `#c`, `#e`, `#p`,
+`#s`, `#|`, `#d`, and `#U` for host files. A boot step then runs Plan 9's
+`newns` (libauth) with a `/lib/namespace` file. Plan 9 code, not C in
+the server, builds the namespace.
+
+The root file tree is a host directory with the 9front layout, for
+example a copy of the 9front ISO or a directory such as
+`~/.local/share/p9emu/root`.
+
+## Protocol
+
+A message for each syscall: number, Plan 9 pid, and arguments. The client
+knows each syscall's signature, so it copies in the data the server needs
+(names, write buffers, stat buffers). The reply carries the result, the
+error string, and the out data (read buffers, stat results). The server
+does not read client memory.
+
+`process_vm_readv` would remove the copies for large I/O, but Yama
+`ptrace_scope=1` allows it only after the client calls
+`prctl(PR_SET_PTRACER, server_pid)`. Copies are simpler; measure first.
+
+Large reads and writes can use a shared buffer for each process later.
+
+## Open questions
+
+1. **Fd numbers.** It is simplest if a Plan 9 fd is equal to the host fd
+   number. A server chan then needs a placeholder host fd in the client,
+   and the client must know which fds are local and which are remote.
+   If processes share an fd table (rfork without RFFDG),
+   `clone(CLONE_FILES)` without `CLONE_VM` shares the host fds. The
+   local/remote list must then be shared too, for example in a shared
+   page.
+2. **Notes.** A note for a client that runs user code: the server sends a
+   real signal, and the client handler builds the note frame. A note for
+   a client blocked in a server syscall: the server interrupts the
+   syscall, and the reply carries the note.
+3. **pids.** Plan 9 pids come from the server. The Linux pid is only for
+   signals. `Tos.pid` holds the Plan 9 pid.
+4. **Many instances.** One server is one "machine". Two servers with two
+   socket paths are two machines, as with two Wine prefixes.
+5. **Kernel source.** drawterm `kern/` against 9front `port/`: drawterm
+   already has the host-thread layer and devfs. 9front port/ is newer.
+   Start from drawterm, and compare file by file when a difference
+   matters.
