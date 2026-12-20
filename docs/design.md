@@ -84,10 +84,11 @@ device that opened it. So I/O on an open host file can skip the server.
 
 ## Boot
 
-The server starts with the kernel devices only: `#/`, `#c`, `#e`, `#p`,
-`#s`, `#|`, `#d`, and `#U` for host files. A boot step then runs Plan 9's
-`newns` (libauth) with a `/lib/namespace` file. Plan 9 code, not C in
-the server, builds the namespace.
+The server binds the root tree on `/` and the kernel devices on their
+usual names. This is the namespace of a process started from Linux. It
+also serves the root tree as `/srv/boot`, with drawterm's exportfs in a
+kernel process. So Plan 9's `newns` (libauth) can build the namespace
+from `/lib/namespace`, and `init` can run `termrc` or `cpurc`.
 
 The root file tree is a host directory with the 9front layout, for
 example a copy of the 9front ISO or a directory such as

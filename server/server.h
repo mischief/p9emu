@@ -6,6 +6,7 @@
 /* host.c */
 char *getuser(void);
 vlong hostnsec(void);
+char *estrdup(char *s);
 
 typedef struct Conn Conn;
 typedef struct Wq Wq;
@@ -73,6 +74,9 @@ void notebegin(Conn *c, ulong nr, ulong flags, ulong seq);
 void noteend(Conn *c);
 vlong rendezvous(uintptr tag, uintptr val, uchar *out, uint *outlen);
 void *_sysrendezvous(void *tag, void *val);
+
+/* devip-posix.c: 1 to listen on all addresses, else on loopback. */
+extern int netany;
 
 /* devproc.c */
 void procadd(Conn *c);

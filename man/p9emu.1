@@ -51,6 +51,11 @@ cannot run it.
 needs Linux 6.17 or later for
 .Dv PR_SYS_DISPATCH_INCLUSIVE_ON .
 .Pp
+A daemon that the program starts keeps the host standard output and
+standard error of
+.Nm
+open, so a shell pipe that reads them does not see end of file.
+.Pp
 SIGINT posts the note
 .Ql interrupt
 to the process, and SIGALRM implements

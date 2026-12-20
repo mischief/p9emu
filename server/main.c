@@ -14,7 +14,7 @@ char *argv0;
 static void
 usage(void)
 {
-	fprint(2, "usage: p9emu-server [-r root] -s socket\n");
+	fprint(2, "usage: p9emu-server [-A] [-r root] -s socket\n");
 	exit(2);
 }
 
@@ -67,6 +67,51 @@ bootenv(void)
 	envfile("timezone", "/adm/timezone/local");
 }
 
+int exportfs(int fd);
+
+/* Serve the host root over 9P, in an empty namespace with the root at /. */
+static void
+bootsrvproc(void *a)
+{
+	Chan *c;
+	char *r;
+
+	r = a;
+	closepgrp(up->pgrp);
+	up->pgrp = newpgrp();
+	c = namec(r + strlen(r) + 1, Atodir, 0, 0);
+	cclose(up->slash);
+	up->slash = c;
+	cclose(up->dot);
+	up->dot = cclone(c);
+	exportfs(atoi(r));
+}
+
+/* /srv/boot: the root file system, as 9front's bootrc posts it. */
+static void
+postboot(char *root)
+{
+	static char arg[512];
+	int p[2], fd;
+	char *s;
+
+	if(syspipe(p) < 0)
+		panic("pipe: %s", up->syserrstr);
+	fd = syscreate("#s/boot", OWRITE, 0666);
+	if(fd < 0)
+		panic("create #s/boot: %s", up->syserrstr);
+	s = smprint("%d", p[0]);
+	if(syspwrite(fd, s, strlen(s), -1) < 0)
+		panic("post #s/boot: %s", up->syserrstr);
+	free(s);
+	sysclose(fd);
+	sysclose(p[0]);
+	/* fd number, then the root path. The fd group is shared with kproc. */
+	snprint(arg, sizeof arg, "%d", p[1]);
+	snprint(arg + strlen(arg) + 1, sizeof arg - strlen(arg) - 1, "#U%s", root);
+	kproc("bootsrv", bootsrvproc, arg);
+}
+
 static void
 bootns(char *root)
 {
@@ -83,6 +128,8 @@ bootns(char *root)
 	mustbind("/amd64/bin", "/bin", MREPL);
 	mustbind("/rc/bin", "/bin", MAFTER);
 	mustbind("#U", "/root", MREPL);
+	mustbind("#I", "/net", MAFTER);
+	mustbind("#a", "/net", MAFTER);
 	if(syschdir("/") < 0)
 		panic("chdir /: %s", up->syserrstr);
 	cclose(up->slash);
@@ -117,8 +164,11 @@ main(int argc, char **argv)
 
 	root = nil;
 	sock = nil;
-	while((ch = getopt(argc, argv, "r:s:")) != -1){
+	while((ch = getopt(argc, argv, "Ar:s:")) != -1){
 		switch(ch){
+		case 'A':
+			netany = 1;
+			break;
 		case 'r':
 			root = optarg;
 			break;
@@ -144,6 +194,7 @@ main(int argc, char **argv)
 	bootproc = up;
 	setupsig();
 	bootns(root);
+	postboot(root);
 	lfd = p9emu_sock_listen(sock);
 	if(lfd < 0)
 		sysfatal("listen %s: %s", sock, strerror(-lfd));

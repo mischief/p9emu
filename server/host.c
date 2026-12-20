@@ -63,3 +63,15 @@ hostnsec(void)
 	clock_gettime(CLOCK_REALTIME, &ts);
 	return (vlong)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
+
+/* exportfs needs this; drawterm defines it in its main program. */
+char*
+estrdup(char *s)
+{
+	char *t;
+
+	t = strdup(s);
+	if(t == nil)
+		panic("out of memory");
+	return t;
+}

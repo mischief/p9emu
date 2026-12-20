@@ -296,9 +296,40 @@ procread(Chan *c, void *va, long n, vlong off)
 		closefgrp(fg);
 		cclose(dot);
 	}
-	r = readstr(off, va, n, s);
+	if(QTYPE(c->qid) == Qns){
+		/* As 9front: each read returns one line. */
+		t = s;
+		while(*t != 0 && t - s < off)
+			if((t = strchr(t, '\n')) == nil)
+				break;
+			else
+				t++;
+		r = 0;
+		if(t != nil && t - s == off && *t != 0){
+			r = strchr(t, '\n') - t + 1;
+			if(r > n)
+				r = n;
+			memmove(va, t, r);
+		}
+	}else
+		r = readstr(off, va, n, s);
 	free(s);
 	return r;
+}
+
+/* Scheduling and memory requests in 9front's ctl: Linux decides these. */
+static int
+ignoredctl(char *s)
+{
+	static char *ok[] = {"pri ", "wired ", "fixedpri ", "private", "noswap",
+		"hang", "nohang", "start", "stop", "waitstop", "startstop",
+		"closefiles", "close "};
+	int i;
+
+	for(i = 0; i < nelem(ok); i++)
+		if(strncmp(s, ok[i], strlen(ok[i])) == 0)
+			return 1;
+	return 0;
 }
 
 static long
@@ -330,11 +361,12 @@ procwrite(Chan *c, void *va, long n, vlong off)
 				postnote(pc->proc, 0, buf, NUser);
 		break;
 	case Qctl:
-		if(strncmp(buf, "kill", 4) != 0){
+		if(strncmp(buf, "kill", 4) == 0)
+			postnote(pc->proc, 0, "sys: killed", NExit);
+		else if(!ignoredctl(buf)){
 			unlock(&tablk);
 			error(Ebadctl);
 		}
-		postnote(pc->proc, 0, "sys: killed", NExit);
 		break;
 	case Qnoteid:
 		id = strtoul(buf, nil, 0);

@@ -17,6 +17,7 @@ extern Dev lfddevtab;
 extern Dev srvdevtab;
 extern Dev dupdevtab;
 extern Dev procdevtab;
+extern Dev tlsdevtab;
 
 Dev *devtab[] = {
 	&rootdevtab,
@@ -30,5 +31,6 @@ Dev *devtab[] = {
 	&srvdevtab,
 	&dupdevtab,
 	&procdevtab,
+	&tlsdevtab,
 	0,
 };

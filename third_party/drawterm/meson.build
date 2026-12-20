@@ -22,12 +22,21 @@ dt_libip = static_library('dtip',
   override_options: dt_opts,
 )
 
+# TLS for devtls: drawterm's libsec and libmp, without the assembly.
+dt_libsec = static_library('dtsec',
+  run_command('sh', '-c', 'ls libsec/*.c libmp/*.c', check: true).stdout().strip().split('\n'),
+  include_directories: dt_inc,
+  # With _GNU_SOURCE, glibc declares a C23 fmul; curve25519.c has its own.
+  c_args: dt_args + ['-U_GNU_SOURCE'],
+  override_options: dt_opts,
+)
+
 dt_kern_src = files(
   'kern/alloc.c', 'kern/allocb.c', 'kern/chan.c', 'kern/data.c', 'kern/dev.c',
-  'kern/devcons.c', 'kern/devip.c',
-  'kern/devip-posix.c', 'kern/devmnt.c', 'kern/devpipe.c', 'kern/devroot.c',
+  'kern/devip.c',
+  'kern/devmnt.c', 'kern/devpipe.c', 'kern/devtls.c',
   'kern/error.c', 'kern/parse.c', 'kern/pgrp.c', 'kern/posix.c',
   'kern/procinit.c', 'kern/qio.c', 'kern/qlock.c', 'kern/rendez.c',
   'kern/rwlock.c', 'kern/sleep.c', 'kern/sysfile.c',
-  'kern/waserror.c', 'posix-amd64/tas.c',
+  'kern/waserror.c', 'posix-amd64/tas.c', 'exportfs/exportfs.c', 'exportfs/exportsrv.c',
 )

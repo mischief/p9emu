@@ -31,10 +31,17 @@ server posts, such as `sys: write on closed pipe`. SIGINT is the note
 message names the process, as in 9front.
 
 The server has these devices: `#U` (host files), `#c`, `#e`, `#|`,
-`#I`, `#M`, `#L` (host fds), `#s` (`/srv`), `#d` (`/fd`), and `#p`
-(`/proc`). `#s` and `#d` come from 9front. `#p` has `args`, `ctl`
-(`kill`), `fd`, `note`, `notepg`, `noteid`, `ns` and `status`, so `ps`,
-`kill`, `slay` and `ns` work.
+`#I` (host sockets), `#a` (TLS), `#M`, `#L` (host fds), `#s` (`/srv`),
+`#d` (`/fd`), and `#p` (`/proc`). `#s` and `#d` come from 9front. `#p`
+has `args`, `ctl` (`kill`), `fd`, `note`, `notepg`, `noteid`, `ns` and
+`status`, so `ps`, `kill`, `slay` and `ns` work.
+
+The server posts the root tree as `/srv/boot`, a 9P server, so
+`auth/newns` builds the namespace from 9front's `/lib/namespace`.
+9front's `init -c` runs `cpurc`, which starts `mntgen`, `cs`, `dns`
+and `listen`. Under `rc`, `webfs` and `hget` fetch http and https URLs,
+and the `plumber` works. An announce on all addresses listens on
+loopback only, unless the server runs with `-A`.
 
 `rfork(RFMEM)` shares data, bss and heap through a memfd, so libthread
 programs run. `rendezvous` goes through the server, and `semacquire`
@@ -43,7 +50,7 @@ and `semrelease` use Linux futexes.
 This is a prototype.
 
 ```sh
-p9emu-server [-r root] -s socket &
+p9emu-server [-A] [-r root] -s socket &
 p9emu [-t] [-s socket] binary [arg ...]
 ```
 
@@ -58,6 +65,12 @@ error. The binary is still a host path.
 meson setup build -Dp9root=$HOME/.local/share/p9emu/root
 meson compile -C build
 meson test -C build
+```
+
+To boot 9front's `cpurc` and get an `rc` prompt:
+
+```sh
+p9emu $root/amd64/init -c
 ```
 
 The `run-*` tests need a 9front root in `p9root`, and skip without one.

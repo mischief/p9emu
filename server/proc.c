@@ -92,6 +92,7 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 	nc->proc = p;
 	p->arg = nc;
 	kstrcpy(p->text, up->text, KNAMELEN);
+	kstrcpy(p->user, up->user, KNAMELEN);
 	nc->noteid = flag & P9_RFNOTEG ? p->pid : c->noteid;
 	if(c->args != nil)
 		nc->args = strdup(c->args);

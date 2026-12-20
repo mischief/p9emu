@@ -141,7 +141,7 @@ srv)
 	# An fd posted in /srv opens from another process.
 	run "$bin/rc" -c 'echo hello > /tmp/srvtest; echo 3 > /srv/p9emutest <[3]/tmp/srvtest' || exit 1
 	out=$(run "$bin/rc" -c 'cat /srv/p9emutest; rm /srv/p9emutest; ls /srv') || exit 1
-	[ "$(echo $out)" = "hello /srv/clone" ] || { echo "$out"; exit 1; }
+	[ "$(echo $out)" = "hello /srv/boot /srv/clone" ] || { echo "$out"; exit 1; }
 	;;
 dup)
 	out=$(run "$bin/rc" -c 'echo hi >/fd/1; cat /fd/1ctl') || exit 1
@@ -168,6 +168,33 @@ proc-kill)
 		echo "$(cat "$tmp/out")" >> "$tmp/all"
 	done
 	case $(tr '\n' ' ' < "$tmp/all") in "sleep "*": sys: killed sleep "*": interrupt ") ;; *) cat "$tmp/all"; exit 1 ;; esac
+	;;
+newns)
+	# auth/newns builds the namespace from 9front's /lib/namespace.
+	out=$(run "$bin/auth/newns" /bin/rc -c "grep -c '^mount -C .* /root' /proc/\$pid/ns; ls -d /n /mnt /shr") || exit 1
+	[ "$(echo $out)" = "1 /mnt /n /shr" ] || { echo "$out"; exit 1; }
+	;;
+srv-boot)
+	# A process can only become none, and exec keeps the user.
+	out=$(run "$bin/rc" -c 'mount -C /srv/boot /n; ls /n/amd64/bin/rc; cat /dev/user; echo
+		echo -n bob >/dev/user >[2]/dev/null && echo bad; auth/none cat /dev/user') || exit 1
+	case $(echo $out) in "/n/amd64/bin/rc $USER none") ;; *) echo "$out"; exit 1 ;; esac
+	;;
+plumb)
+	# Daemons keep the host stdout open: write to a file, not a pipe.
+	run "$bin/rc" -c 'mntgen -s slashmnt /mnt; echo include basic > /env/rules; plumber -p /env/rules
+		cat /mnt/plumb/edit > /env/got & sleep 0.5; plumb /lib/namespace; sleep 0.5; cat /env/got' > "$tmp/out" 2>&1 || exit 1
+	out=$(cat "$tmp/out")
+	case $(echo $out) in "plumb edit "*" text addr= 14 /lib/namespace") ;; *) echo "$out"; exit 1 ;; esac
+	;;
+webfs)
+	# webfs and hget over devip, from a local listener.
+	port=$((20000 + $$ % 20000))
+	run "$bin/rc" -c "mntgen -s slashmnt /mnt; webfs
+		aux/listen1 -t tcp!127.0.0.1!$port /bin/rc -c 'echo HTTP/1.0 200 OK; echo; echo hello web' &
+		sleep 0.5; hget http://127.0.0.1:$port/; kill listen1 | rc" > "$tmp/out" 2>/dev/null || exit 1
+	out=$(tail -n 1 "$tmp/out")
+	[ "$out" = "hello web" ] || { echo "$out"; exit 1; }
 	;;
 *)
 	echo "unknown case $case_"
