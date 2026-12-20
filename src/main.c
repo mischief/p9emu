@@ -105,6 +105,8 @@ init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
 	p->srv_fd = -1;
 	p->trace_fd = -1;
 	p->note_fd = -1;
+	p->mem_fd = -1;
+	p->data = l->adata;
 	if (x->srv_fd >= 0) {
 		p->msg = malloc(P9EMU_WIRE_MSGMAX);
 		if (p->msg == NULL)

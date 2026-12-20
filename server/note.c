@@ -23,6 +23,21 @@ static void
 procinterrupt(Proc *p)
 {
 	Rendez *r;
+	Proc **l;
+
+	/* A rendezvous: take p off the tag list, as 9front's postnote does. */
+	lock(&p->rgrp->ref.lk);
+	if(p->state == Rendezvous){
+		for(l = &REND(p->rgrp, (uintptr)p->rendtag); *l != nil; l = &(*l)->rendhash)
+			if(*l == p){
+				*l = p->rendhash;
+				p->rendval = (void*)~(uintptr)0;
+				p->state = Running;
+				procwakeup(p);
+				break;
+			}
+	}
+	unlock(&p->rgrp->ref.lk);
 
 	for(;;){
 		lock(&p->rlock);
@@ -190,4 +205,25 @@ postnote(Proc *p, int dolock, char *msg, int flag)
 	}
 	unlock(&c->notelk);
 	return r;
+}
+
+/* rendezvous(2). The value goes back as 8 bytes of reply data. */
+vlong
+rendezvous(uintptr tag, uintptr val, uchar *out, uint *outlen)
+{
+	void *r;
+	uvlong v;
+
+	if(waserror())
+		return syserr();
+	if(up->notepending)
+		error(Eintr);
+	r = _sysrendezvous((void*)tag, (void*)val);
+	if(r == (void*)~(uintptr)0 && up->notepending)
+		error(Eintr);
+	poperror();
+	v = (uintptr)r;
+	memmove(out, &v, sizeof v);
+	*outlen = sizeof v;
+	return 0;
 }

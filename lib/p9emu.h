@@ -71,6 +71,12 @@ struct p9emu_proc {
 	char lastnote[P9_ERRMAX];
 	void *uc;     /* ucontext of the current syscall */
 	int regs_set; /* the syscall set all registers in uc */
+
+	/* RFMEM: data, bss and heap on a shared memfd, from data to heap_top.
+	 */
+	uint64_t data;            /* start of data */
+	int mem_fd;               /* -1: private memory */
+	volatile uint64_t *shbrk; /* the brk that RFMEM processes share */
 };
 
 /* aout.c */
@@ -119,6 +125,16 @@ int64_t p9emu_alarm(struct p9emu_proc *p, uint32_t ms);
 int p9emu_note_register(struct p9emu_proc *p);
 _Noreturn void p9emu_exits(struct p9emu_proc *p, const char *msg);
 void p9emu_note_block(void);
+
+/* mem.c */
+int p9emu_mem_share(struct p9emu_proc *p);
+int p9emu_mem_snapshot(const struct p9emu_proc *p);
+int p9emu_mem_use(struct p9emu_proc *p, int fd);
+uint64_t p9emu_mem_brk(const struct p9emu_proc *p);
+int p9emu_mem_setbrk(struct p9emu_proc *p, uint64_t want);
+int64_t p9emu_semacquire(struct p9emu_proc *p, int32_t *addr, int block,
+                         int64_t ms);
+int64_t p9emu_semrelease(struct p9emu_proc *p, int32_t *addr, int32_t count);
 
 /* exec.c */
 int64_t p9emu_exec_commit(struct p9emu_proc *p, const char *name,

@@ -75,10 +75,6 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 		kstrcpy(up->syserrstr, Ebadarg, ERRMAX);
 		return -1;
 	}
-	if(flag & P9_RFMEM){
-		kstrcpy(up->syserrstr, "p9emu: rfork RFMEM not implemented", ERRMAX);
-		return -1;
-	}
 	if(p9emu_sock_pair(sv) < 0){
 		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
 		return -1;

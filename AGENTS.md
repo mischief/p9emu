@@ -46,5 +46,9 @@ dispatch. See README.md for the build, tests and file layout.
 - SIGINT and SIGALRM can arrive inside the SIGSYS handler: their handler
   must stay async-signal-safe. SIGIO is blocked there; the client reads
   the note socket after each reply.
+- After the first RFMEM, data, bss and heap are a MAP_SHARED memfd up to
+  the stack, and Linux fork keeps them shared. A fork without RFMEM
+  copies them in the parent before fork, so the copy is the memory at
+  the fork, not later.
 - A fault outside Plan 9 text keeps the default action, so a bug in the
   emulator still dumps core.

@@ -1,6 +1,6 @@
 # p9emu server design
 
-Status: stage 1 works without RFMEM. docs/wire.md describes notes.
+Status: stage 1 works, with RFMEM. docs/wire.md describes notes.
 All file syscalls go to the server; there is no fast path yet.
 
 ## Goal

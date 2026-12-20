@@ -131,6 +131,12 @@ sleep interrupted: interrupted
 note: sys: trap: fault write addr=0x8 pc=0x"
 	case $out in "$exp"*"notes "*": fault handled") ;; *) echo "$out"; exit 1 ;; esac
 	;;
+threads)
+	# libthread: RFMEM procs share memory; a fork without RFMEM does not.
+	cp "$(dirname "$0")/p9/threads.c" "$tmp/threads.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /root$tmp && 6c threads.c && 6l -o threads threads.6 && ./threads") || exit 1
+	[ "$(echo $out)" = "counter 4000 pids differ 1 child 1 [] private 1" ] || { echo "$out"; exit 1; }
+	;;
 srv)
 	# An fd posted in /srv opens from another process.
 	run "$bin/rc" -c 'echo hello > /tmp/srvtest; echo 3 > /srv/p9emutest <[3]/tmp/srvtest' || exit 1

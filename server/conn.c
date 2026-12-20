@@ -132,6 +132,8 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 	case P9_SYS_EXITS:
 		setexits(c, s1 ? s1 : "");
 		return 0;
+	case P9_SYS_RENDEZVOUS:
+		return rendezvous(q->a[0], q->a[1], out, outlen);
 	case P9_SYS_AWAIT:
 		r = await(c, (char*)out, clampcount(q->a[0]));
 		if(r > 0)

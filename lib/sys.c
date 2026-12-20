@@ -336,17 +336,30 @@ sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 	const uint64_t w[P9EMU_WIRE_NARG] = {wire_int(a[0])};
 	int cfd = -1;
 
-	if ((arg_int(a[0]) & P9_RFPROC) == 0)
+	const int32_t flag = arg_int(a[0]);
+
+	if ((flag & P9_RFPROC) == 0)
 		return sys_fd_call(p, P9_SYS_RFORK, a, 1);
+	if ((flag & P9_RFMEM) != 0 && p9emu_mem_share(p) < 0)
+		return fail_str(p, "no memory for RFMEM");
+	/* Without RFMEM, the child gets the shared segments as they are now. */
+	const int copy = (flag & P9_RFMEM) == 0 ? p9emu_mem_snapshot(p) : -1;
+	if ((flag & P9_RFMEM) == 0 && p->mem_fd >= 0 && copy < 0)
+		return fail_str(p, "no memory for rfork");
 	const int64_t r = p9emu_remote_call_fd(p, P9_SYS_RFORK, w, NULL, 0,
 	                                       NULL, 0, NULL, 0, NULL, &cfd);
-	if (r < 0)
-		return r;
-	if (cfd < 0)
-		return fail_str(p, "p9emu: rfork reply has no connection");
+	if (r < 0 || cfd < 0) {
+		if (copy >= 0)
+			(void)close(copy);
+		return r < 0 ? r
+		             : fail_str(p,
+		                        "p9emu: rfork reply has no connection");
+	}
 	const pid_t k = fork();
 	if (k < 0) {
 		(void)close(cfd);
+		if (copy >= 0)
+			(void)close(copy);
 		return fail_str(p, "p9emu: fork failed");
 	}
 	if (k == 0) {
@@ -359,10 +372,14 @@ sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 		set_tos_pid(p->pid);
 		if (p9emu_note_register(p) < 0)
 			_exit(127);
+		if (p9emu_mem_use(p, copy) < 0)
+			_exit(127);
 		p9emu_trap_enable(p);
 		return 0;
 	}
 	(void)close(cfd);
+	if (copy >= 0)
+		(void)close(copy);
 	return r;
 }
 
@@ -417,19 +434,8 @@ sys_exits(struct p9emu_proc *p, const uint64_t *a)
 static int64_t
 sys_brk(struct p9emu_proc *p, const uint64_t *a)
 {
-	const uint64_t want = p9emu_pg_round(a[0]);
-
-	if (want < p->bss || want > P9_STKTOP - P9_STKSIZE)
+	if (p9emu_mem_setbrk(p, p9emu_pg_round(a[0])) < 0)
 		return fail_str(p, "virtual memory allocation failed");
-	if (want > p->brk) {
-		if (p9emu_map_fixed(p->brk, want - p->brk,
-		                    PROT_READ | PROT_WRITE,
-		                    MAP_PRIVATE | MAP_ANONYMOUS, -1) == NULL)
-			return fail_str(p, "virtual memory allocation failed");
-	} else if (want < p->brk) {
-		(void)munmap(arg_ptr(want), p->brk - want);
-	}
-	p->brk = want;
 	return 0;
 }
 
@@ -485,6 +491,39 @@ sys_noted(struct p9emu_proc *p, const uint64_t *a)
 	return p9emu_noted(p, p->uc, arg_int(a[0]));
 }
 
+/* rendezvous(tag, value): the server matches tags in the Rgrp. */
+static int64_t
+sys_rendezvous(struct p9emu_proc *p, const uint64_t *a)
+{
+	uint64_t v = 0;
+	size_t n = 0;
+
+	if (p9emu_remote_call(p, P9_SYS_RENDEZVOUS, a, NULL, 0, NULL, 0, &v,
+	                      sizeof(v), &n) < 0 ||
+	    n != sizeof(v))
+		return -1;
+	return (int64_t)v;
+}
+
+/* semacquire(long *addr, int block); long is 32 bits. */
+static int64_t
+sys_semacquire(struct p9emu_proc *p, const uint64_t *a)
+{
+	return p9emu_semacquire(p, arg_ptr(a[0]), arg_int(a[1]), -1);
+}
+
+static int64_t
+sys_tsemacquire(struct p9emu_proc *p, const uint64_t *a)
+{
+	return p9emu_semacquire(p, arg_ptr(a[0]), 1, (uint32_t)arg_int(a[1]));
+}
+
+static int64_t
+sys_semrelease(struct p9emu_proc *p, const uint64_t *a)
+{
+	return p9emu_semrelease(p, arg_ptr(a[0]), arg_int(a[1]));
+}
+
 /* alarm(ms): a note "alarm" after ms. Returns the time left of the last. */
 static int64_t
 sys_alarm(struct p9emu_proc *p, const uint64_t *a)
@@ -522,7 +561,10 @@ static const struct sys_entry systab[P9_NSYS] = {
     [P9_SYS_REMOVE] = {"remove", sys_remove},
     [P9_SYS_NOTIFY] = {"notify", sys_notify},
     [P9_SYS_NOTED] = {"noted", sys_noted},
-    [P9_SYS_RENDEZVOUS] = {"rendezvous", NULL},
+    [P9_SYS_RENDEZVOUS] = {"rendezvous", sys_rendezvous},
+    [P9_SYS_SEMACQUIRE] = {"semacquire", sys_semacquire},
+    [P9_SYS_SEMRELEASE] = {"semrelease", sys_semrelease},
+    [P9_SYS_TSEMACQUIRE] = {"tsemacquire", sys_tsemacquire},
     [P9_SYS_UNMOUNT] = {"unmount", sys_unmount},
     [P9_SYS_SEEK] = {"seek", sys_seek},
     [P9_SYS_FVERSION] = {"fversion", NULL},

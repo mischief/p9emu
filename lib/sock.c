@@ -261,3 +261,21 @@ p9emu_fd_write_all(int fd, const void *buf, size_t n)
 	}
 	return 0;
 }
+
+int
+p9emu_fd_pwrite_all(int fd, const void *buf, size_t n, off_t off)
+{
+	const uint8_t *p = buf;
+
+	while (n > 0) {
+		const ssize_t r = pwrite(fd, p, n, off);
+		if (r < 0 && errno == EINTR)
+			continue;
+		if (r < 0)
+			return -errno;
+		p += r;
+		n -= (size_t)r;
+		off += r;
+	}
+	return 0;
+}

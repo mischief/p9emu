@@ -71,6 +71,8 @@ int notestart(Conn *c, int fd);
 void notestop(Conn *c);
 void notebegin(Conn *c, ulong nr, ulong flags, ulong seq);
 void noteend(Conn *c);
+vlong rendezvous(uintptr tag, uintptr val, uchar *out, uint *outlen);
+void *_sysrendezvous(void *tag, void *val);
 
 /* devproc.c */
 void procadd(Conn *c);

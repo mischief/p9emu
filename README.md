@@ -36,7 +36,11 @@ The server has these devices: `#U` (host files), `#c`, `#e`, `#|`,
 (`kill`), `fd`, `note`, `notepg`, `noteid`, `ns` and `status`, so `ps`,
 `kill`, `slay` and `ns` work.
 
-This is a prototype. There is no `RFMEM` yet.
+`rfork(RFMEM)` shares data, bss and heap through a memfd, so libthread
+programs run. `rendezvous` goes through the server, and `semacquire`
+and `semrelease` use Linux futexes.
+
+This is a prototype.
 
 ```sh
 p9emu-server [-r root] -s socket &
