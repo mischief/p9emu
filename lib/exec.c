@@ -138,6 +138,27 @@ exec_self(struct p9emu_proc *p, int fd, const struct args *av)
 	_exit(127);
 }
 
+/* Tell the server the binary name and the args, for /proc. */
+int64_t
+p9emu_exec_commit(struct p9emu_proc *p, const char *name, char *const *argv)
+{
+	static char buf[P9EMU_WIRE_MAXDATA];
+	size_t n = strlen(name) + 1;
+
+	if (n > sizeof(buf))
+		return fail(p, "file name too long");
+	memcpy(buf, name, n);
+	for (size_t i = 0; argv[i] != NULL; i++) {
+		const size_t k = strlen(argv[i]) + 1;
+		if (n + k > sizeof(buf))
+			break;
+		memcpy(buf + n, argv[i], k);
+		n += k;
+	}
+	return p9emu_remote_call(p, P9EMU_WIRE_EXECCOMMIT, NULL, buf, n, NULL,
+	                         0, NULL, 0, NULL);
+}
+
 int64_t
 p9emu_exec(struct p9emu_proc *p, const char *name, char *const *argv)
 {
@@ -184,8 +205,8 @@ p9emu_exec(struct p9emu_proc *p, const char *name, char *const *argv)
 		(void)close(fd);
 		return fail(p, "exec header invalid");
 	}
-	if (p9emu_remote_call(p, P9EMU_WIRE_EXECCOMMIT, NULL, name,
-	                      strlen(name) + 1, NULL, 0, NULL, 0, NULL) < 0) {
+	av.v[av.n] = NULL;
+	if (p9emu_exec_commit(p, name, (char *const *)av.v) < 0) {
 		(void)close(fd);
 		return -1;
 	}

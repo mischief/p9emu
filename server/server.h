@@ -30,6 +30,14 @@ struct Conn {
 	int insyscall;	/* under notelk, with curseq and intrseq */
 	ulong curseq;
 	ulong intrseq;
+	char *psstate;	/* syscall name while insyscall, for /proc status */
+	char *early[5];	/* notes posted before the note socket, under notelk */
+	int nearly;
+
+	/* For devproc, under its lock. */
+	Conn *tabnext;
+	char *args;	/* quoted argv from exec */
+	ulong noteid;
 	uchar *in;
 	uchar *out;
 	Proc *proc;
@@ -61,16 +69,21 @@ void envset(Egrp *eg, char *name, char *val);
 /* note.c */
 int notestart(Conn *c, int fd);
 void notestop(Conn *c);
-void notebegin(Conn *c, ulong flags, ulong seq);
+void notebegin(Conn *c, ulong nr, ulong flags, ulong seq);
 void noteend(Conn *c);
+
+/* devproc.c */
+void procadd(Conn *c);
+void procdel(Conn *c);
 
 /* proc.c */
 vlong forkproc(Conn *c, ulong flag, int *ret_fd);
 vlong execopen(char *name, uchar *buf, int *ret_fd);
-int execcommit(char *name);
+int execcommit(Conn *c, char *name, char *args, char *e);
 void setexits(Conn *c, char *msg);
 vlong await(Conn *c, char *buf, long n);
 void connexit(Conn *c);
+int fdprint(Chan *c, int fd, char *s, int ns);
 
 /*
  * Syscalls in drawterm's kern/sysfile.c. Each returns -1 on error, with

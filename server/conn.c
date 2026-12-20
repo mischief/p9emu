@@ -103,6 +103,8 @@ rforkgroups(Conn *c, ulong flag)
 	}
 	if(flag & P9_RFNOMNT)
 		up->pgrp->noattach = 1;
+	if(flag & P9_RFNOTEG)
+		c->noteid = up->pid;
 	poperror();
 	return 0;
 }
@@ -126,7 +128,7 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 	case P9_SYS_EXEC:
 		return s1 ? execopen(s1, out, outfd) : badarg();
 	case P9EMU_WIRE_EXECCOMMIT:
-		return execcommit(s1);
+		return execcommit(c, s1, d, e);
 	case P9_SYS_EXITS:
 		setexits(c, s1 ? s1 : "");
 		return 0;
@@ -280,7 +282,9 @@ connproc(void *v)
 		_setproc(bootproc);
 		c->proc = newbootchild(c);
 		c->start = hostnsec();
+		c->noteid = c->proc->pid;
 		_setproc(c->proc);
+		procadd(c);
 		if(hello(c) < 0)
 			goto out;
 	}else
@@ -300,7 +304,7 @@ connproc(void *v)
 		else{
 			if(infd >= 0)
 				close(infd);
-			notebegin(c, q->flags, q->seq);
+			notebegin(c, q->nr, q->flags, q->seq);
 			r = dispatch(c, q, (char*)(q + 1), (char*)c->in + n,
 				c->out + sizeof(Wrep), &outlen, &outfd);
 			noteend(c);
@@ -309,6 +313,7 @@ connproc(void *v)
 			break;
 	}
 out:
+	procdel(c);
 	notestop(c);
 	connexit(c);
 	close(c->fd);

@@ -137,6 +137,8 @@ p9emu_note_drain(struct p9emu_proc *p)
 		if (n <= 0)
 			return;
 		buf[n] = '\0';
+		if (buf[0] == P9EMU_WIRE_NOTEKILL)
+			p9emu_exits(p, buf + 1);
 		(void)queue(p, buf, 0);
 	}
 }
@@ -362,8 +364,9 @@ on_fault(int sig, siginfo_t *si, void *ctx)
 		n = strlcpy(msg, what, sizeof(msg));
 	} else {
 		const int wr = (uc->uc_mcontext.gregs[REG_ERR] & 2) != 0;
-		n = strlcpy(msg, wr ? "sys: trap: fault write addr="
-		                    : "sys: trap: fault read addr=",
+		n = strlcpy(msg,
+		            wr ? "sys: trap: fault write addr="
+		               : "sys: trap: fault read addr=",
 		            sizeof(msg));
 		n += hex(msg + n, (uintptr_t)si->si_addr);
 	}
@@ -422,7 +425,9 @@ p9emu_note_register(struct p9emu_proc *p)
 	(void)close(sv[1]);
 	if (r == 0) {
 		const ssize_t n = p9emu_sock_recv(p->srv_fd, &rp, sizeof(rp));
-		r = n < 0 ? (int)n : n != sizeof(rp) || rp.ret < 0 ? -EPROTO : 0;
+		r = n < 0                           ? (int)n
+		    : n != sizeof(rp) || rp.ret < 0 ? -EPROTO
+		                                    : 0;
 	}
 	if (r == 0)
 		r = own_note_fd(sv[0]);

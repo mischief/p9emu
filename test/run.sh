@@ -131,6 +131,38 @@ sleep interrupted: interrupted
 note: sys: trap: fault write addr=0x8 pc=0x"
 	case $out in "$exp"*"notes "*": fault handled") ;; *) echo "$out"; exit 1 ;; esac
 	;;
+srv)
+	# An fd posted in /srv opens from another process.
+	run "$bin/rc" -c 'echo hello > /tmp/srvtest; echo 3 > /srv/p9emutest <[3]/tmp/srvtest' || exit 1
+	out=$(run "$bin/rc" -c 'cat /srv/p9emutest; rm /srv/p9emutest; ls /srv') || exit 1
+	[ "$(echo $out)" = "hello /srv/clone" ] || { echo "$out"; exit 1; }
+	;;
+dup)
+	out=$(run "$bin/rc" -c 'echo hi >/fd/1; cat /fd/1ctl') || exit 1
+	case $out in "hi
+  1 rw L"*) ;; *) echo "$out"; exit 1 ;; esac
+	;;
+proc-ps)
+	out=$(run "$bin/rc" -c "ps; grep -c '^bind -c #e /env\$' /proc/\$pid/ns") || exit 1
+	case $(echo $out) in *" Await rc "*" Pread ps 1") ;; *) echo "$out"; exit 1 ;; esac
+	;;
+proc-kill)
+	# Another process kills sleep with ctl, then with a note to its group.
+	for w in 'echo kill > /proc/$p/ctl' 'echo interrupt > /proc/$p/notepg'; do
+		# notepg reaches rc too: fn sigint keeps it running.
+		run "$bin/rc" -c 'fn sigint {}; sleep 100; echo $status' > "$tmp/out" &
+		c=$!
+		for i in $(seq 50); do
+			p=$(run "$bin/ps" | awk '$NF == "sleep" { print $2 }')
+			[ -n "$p" ] && break
+			sleep 0.1
+		done
+		run "$bin/rc" -c "p=$p; $w" || exit 1
+		wait $c
+		echo "$(cat "$tmp/out")" >> "$tmp/all"
+	done
+	case $(tr '\n' ' ' < "$tmp/all") in "sleep "*": sys: killed sleep "*": interrupt ") ;; *) cat "$tmp/all"; exit 1 ;; esac
+	;;
 *)
 	echo "unknown case $case_"
 	exit 1

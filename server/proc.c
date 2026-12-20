@@ -96,6 +96,9 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 	nc->proc = p;
 	p->arg = nc;
 	kstrcpy(p->text, up->text, KNAMELEN);
+	nc->noteid = flag & P9_RFNOTEG ? p->pid : c->noteid;
+	if(c->args != nil)
+		nc->args = strdup(c->args);
 	nc->start = hostnsec();
 	lock(&waitlk);
 	if((flag & P9_RFNOWAIT) == 0){
@@ -105,6 +108,7 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 		c->nchild++;
 	}
 	unlock(&waitlk);
+	procadd(nc);
 	startconn(nc);
 	*ret_fd = sv[1];
 	return p->pid;
@@ -152,21 +156,35 @@ execopen(char *name, uchar *buf, int *ret_fd)
 
 /* Exec goes ahead: close the fds opened with OCEXEC. */
 int
-execcommit(char *name)
+execcommit(Conn *c, char *name, char *args, char *e)
 {
+	char *a, *q;
+	Fmt fmt;
+
 	Fgrp *f;
-	Chan *c;
-	char *e;
+	Chan *ch;
 	int i;
 
 	if(name != nil){
-		e = strrchr(name, '/');
-		kstrcpy(up->text, e != nil ? e+1 : name, KNAMELEN);
+		q = strrchr(name, '/');
+		kstrcpy(up->text, q != nil ? q+1 : name, KNAMELEN);
 	}
+	/* The args follow the name, each with a NUL, as in /proc/n/args. */
+	fmtstrinit(&fmt);
+	for(a = args; a != nil && a < e; a += strlen(a)+1){
+		if(memchr(a, 0, e - a) == nil)
+			break;
+		fmtprint(&fmt, a == args ? "%q" : " %q", a);
+	}
+	q = fmtstrflush(&fmt);
+	lock(&c->notelk);
+	free(c->args);
+	c->args = q;
+	unlock(&c->notelk);
 	f = up->fgrp;
 	for(i = 0; i <= f->maxfd; i++){
-		c = f->fd[i];
-		if(c != nil && (c->flag & CCEXEC))
+		ch = f->fd[i];
+		if(ch != nil && (ch->flag & CCEXEC))
 			sysclose(i);
 	}
 	return 0;
@@ -280,6 +298,7 @@ connexit(Conn *c)
 		free(w);
 	}
 	free(c->exitmsg);
+	free(c->args);
 	closefgrp(p->fgrp);
 	closepgrp(p->pgrp);
 	closergrp(p->rgrp);
@@ -287,4 +306,14 @@ connexit(Conn *c)
 	cclose(p->slash);
 	cclose(p->dot);
 	free(p);
+}
+
+/* A line of /fd and /proc/n/fd, as 9front's procfdprint. */
+int
+fdprint(Chan *c, int fd, char *s, int ns)
+{
+	return snprint(s, ns, "%3d %.2s %C %4lud (%.16llux %lud %.2uX) %5lud %8lld %s\n",
+		fd, &"r w rw"[(c->mode&3)<<1], devtab[c->type]->dc, c->dev,
+		c->qid.path, c->qid.vers, c->qid.type, c->iounit, c->offset,
+		c->path != nil ? c->path->s : "?");
 }

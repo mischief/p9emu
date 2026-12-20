@@ -96,7 +96,7 @@ struct exec_args {
 
 static void
 init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
-          const char *sock, const struct exec_args *x, const char *name)
+          const char *sock, const struct exec_args *x, char *const *argv)
 {
 	memset(p, 0, sizeof(*p));
 	p->brk = l->ebss;
@@ -122,9 +122,7 @@ init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
 		if (r < 0)
 			fail(r, "note socket");
 		/* The server names the process after the binary. */
-		if (p9emu_remote_call(p, P9EMU_WIRE_EXECCOMMIT, NULL, name,
-		                      strlen(name) + 1, NULL, 0, NULL, 0,
-		                      NULL) < 0)
+		if (p9emu_exec_commit(p, argv[0], argv) < 0)
 			errx(1, "%s", p->err);
 	}
 	if (trace) {
@@ -195,7 +193,7 @@ main(int argc, char *argv[])
 		const char *slash = strrchr(argv[0], '/');
 		argv[0] = slash != NULL ? (char *)slash + 1 : argv[0];
 	}
-	init_proc(&proc, &l, trace, sock, &x, argv[0]);
+	init_proc(&proc, &l, trace, sock, &x, argv);
 	free(sock);
 
 	uint8_t *stk;

@@ -27,6 +27,9 @@ dispatch. See README.md for the build, tests and file layout.
   `lib/sock.c`.
 - Do not change files in `third_party/drawterm/`. Replace a file in
   `server/` and drop it from `third_party/drawterm/meson.build`.
+- To port a 9front device, copy it to `server/`. The drawterm library
+  builds with `-fplan9-extensions` for unnamed struct members. `ulong` is
+  32 bits there, but `~0UL` is 64 bits: write `~(ulong)0`.
 - The `sys*` wrappers in drawterm's sysfile.c put the error in
   `up->syserrstr`, and assert that no error label is set when they start.
 

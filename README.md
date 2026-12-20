@@ -30,6 +30,12 @@ server posts, such as `sys: write on closed pipe`. SIGINT is the note
 `interrupt`, and a fault in Plan 9 code is a `sys: trap` note. A wait
 message names the process, as in 9front.
 
+The server has these devices: `#U` (host files), `#c`, `#e`, `#|`,
+`#I`, `#M`, `#L` (host fds), `#s` (`/srv`), `#d` (`/fd`), and `#p`
+(`/proc`). `#s` and `#d` come from 9front. `#p` has `args`, `ctl`
+(`kill`), `fd`, `note`, `notepg`, `noteid`, `ns` and `status`, so `ps`,
+`kill`, `slay` and `ns` work.
+
 This is a prototype. There is no `RFMEM` yet.
 
 ```sh

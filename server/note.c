@@ -11,6 +11,7 @@
 #include "fns.h"
 #include "error.h"
 
+#include "lib/p9sys.h"
 #include "lib/wire.h"
 #include "server.h"
 
@@ -80,26 +81,36 @@ noteproc(void *v)
 int
 notestart(Conn *c, int fd)
 {
+	int i;
+
 	if(c->notefd >= 0 || fd < 0){
 		if(fd >= 0)
 			close(fd);
 		kstrcpy(up->syserrstr, Ebadarg, ERRMAX);
 		return -1;
 	}
-	c->notefd = fd;
 	if(pthread_create(&c->notethr, nil, noteproc, c) != 0){
-		c->notefd = -1;
 		close(fd);
 		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
 		return -1;
 	}
 	c->hasnotethr = 1;
+	lock(&c->notelk);
+	c->notefd = fd;
+	for(i = 0; i < c->nearly; i++){
+		send(fd, c->early[i], strlen(c->early[i]), MSG_DONTWAIT|MSG_NOSIGNAL);
+		free(c->early[i]);
+	}
+	c->nearly = 0;
+	unlock(&c->notelk);
 	return 0;
 }
 
 void
 notestop(Conn *c)
 {
+	while(c->nearly > 0)
+		free(c->early[--c->nearly]);
 	if(c->notefd < 0)
 		return;
 	shutdown(c->notefd, SHUT_RDWR);
@@ -109,12 +120,28 @@ notestop(Conn *c)
 	c->notefd = -1;
 }
 
+/* 9front's names in /proc status, for the syscalls that block. */
+static char*
+psname(ulong nr)
+{
+	switch(nr){
+	case P9_SYS_AWAIT:	return "Await";
+	case P9_SYS_PREAD:	return "Pread";
+	case P9_SYS_PWRITE:	return "Pwrite";
+	case P9_SYS_OPEN:	return "Open";
+	case P9_SYS_MOUNT:	return "Mount";
+	case P9_SYS_CREATE:	return "Create";
+	}
+	return "Syscall";
+}
+
 /* A request starts. FNOTE, or an earlier interrupt for it, interrupts it. */
 void
-notebegin(Conn *c, ulong flags, ulong seq)
+notebegin(Conn *c, ulong nr, ulong flags, ulong seq)
 {
 	lock(&c->notelk);
 	c->insyscall = 1;
+	c->psstate = psname(nr);
 	c->curseq = seq;
 	if((flags & P9EMU_WIRE_FNOTE) || c->intrseq == seq)
 		up->notepending = 1;
@@ -138,19 +165,28 @@ int
 postnote(Proc *p, int dolock, char *msg, int flag)
 {
 	Conn *c;
+	char buf[ERRMAX];
 	int r;
 
 	USED(dolock);
-	USED(flag);
 	c = p->arg;
 	if(c == nil || p->kp)
 		return 0;
+	/* NExit: the client ends at once, without the notify handler. */
+	if(flag == NExit)
+		snprint(buf, sizeof buf, "%c%s", P9EMU_WIRE_NOTEKILL, msg);
+	else
+		snprint(buf, sizeof buf, "%s", msg);
 	lock(&c->notelk);
 	r = 0;
 	if(c->notefd >= 0){
-		r = send(c->notefd, msg, strlen(msg), MSG_DONTWAIT|MSG_NOSIGNAL) >= 0;
+		r = send(c->notefd, buf, strlen(buf), MSG_DONTWAIT|MSG_NOSIGNAL) >= 0;
 		if(r && p != up && c->insyscall)
 			interrupt(c);
+	}else if(c->nearly < nelem(c->early)){
+		/* A new child: notestart sends these. */
+		c->early[c->nearly++] = strdup(buf);
+		r = 1;
 	}
 	unlock(&c->notelk);
 	return r;

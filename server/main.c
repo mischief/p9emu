@@ -77,6 +77,9 @@ bootns(char *root)
 	free(r);
 	mustbind("#c", "/dev", MBEFORE);
 	mustbind("#e", "/env", MREPL|MCREATE);
+	mustbind("#s", "/srv", MREPL|MCREATE);
+	mustbind("#d", "/fd", MREPL);
+	mustbind("#p", "/proc", MREPL);
 	mustbind("/amd64/bin", "/bin", MREPL);
 	mustbind("/rc/bin", "/bin", MAFTER);
 	mustbind("#U", "/root", MREPL);

@@ -1,7 +1,7 @@
 # drawterm kernel and libc for the p9emu server. The files are unchanged
 # copies of drawterm; p9emu replaces some of them in server/. UBSan is off
 # here: drawterm passes NULL with length 0 to memmove. ASan stays on.
-dt_args = ['-w', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
+dt_args = ['-w', '-fplan9-extensions', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
   '-Wno-incompatible-pointer-types', '-DPTHREAD', '-D_THREAD_SAFE', '-D_REENTRANT', '-fno-sanitize-trap=all',
   '-fno-sanitize=undefined']
 dt_opts = ['c_std=gnu11', 'warning_level=0', 'werror=false']

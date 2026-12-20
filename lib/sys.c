@@ -4,6 +4,7 @@
  * Calls on the process's own memory and time run here.
  */
 #include <errno.h>
+#include <poll.h>
 #include <sched.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -442,12 +443,32 @@ sys_sleep(struct p9emu_proc *p, const uint64_t *a)
 		(void)sched_yield();
 		return 0;
 	}
-	struct timespec ts = {.tv_sec = ms / 1000,
-	                      .tv_nsec = (ms % 1000) * 1000000L};
-	while (nanosleep(&ts, &ts) < 0 && errno == EINTR)
-		if (p->nnote > 0 && !p->notified)
+	/* Wait on the note socket too: a note from the server ends the sleep.
+	 */
+	struct timespec end;
+	(void)clock_gettime(CLOCK_MONOTONIC, &end);
+	end.tv_sec += ms / 1000;
+	end.tv_nsec += (ms % 1000) * 1000000L;
+	if (end.tv_nsec >= 1000000000L) {
+		end.tv_sec++;
+		end.tv_nsec -= 1000000000L;
+	}
+	for (;;) {
+		struct timespec now;
+		(void)clock_gettime(CLOCK_MONOTONIC, &now);
+		int64_t left = (end.tv_sec - now.tv_sec) * 1000 +
+		               (end.tv_nsec - now.tv_nsec) / 1000000;
+		if (left <= 0)
+			return 0;
+		struct pollfd pf = {.fd = p->note_fd, .events = POLLIN};
+		const int r = poll(&pf, p->note_fd >= 0 ? 1 : 0,
+		                   left > INT32_MAX ? INT32_MAX : (int)left);
+		if (r > 0)
+			p9emu_note_drain(p);
+		if ((r > 0 || (r < 0 && errno == EINTR)) && p->nnote > 0 &&
+		    !p->notified)
 			return fail_str(p, "interrupted");
-	return 0;
+	}
 }
 
 /* notify(2): the handler gets (Ureg*, char*). */

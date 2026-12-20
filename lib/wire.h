@@ -30,6 +30,9 @@
  */
 #define P9EMU_WIRE_NOTEFD 1002u
 
+/* First byte of a note that ends the process without its handler. */
+#define P9EMU_WIRE_NOTEKILL '\001'
+
 /* The client has a note to deliver: interrupt this request. */
 #define P9EMU_WIRE_FNOTE 1u
 
