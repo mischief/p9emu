@@ -318,6 +318,7 @@ struct Pgrp
 
 	uvlong	mountid;		/* Mount.id generator */
 	Mindex	*index;			/* for generating /proc/n/ns */
+	struct Term	*term;		/* window of #i, #m and #b */
 	int	nindex;
 };
 

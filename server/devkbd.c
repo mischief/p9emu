@@ -5,8 +5,13 @@
 #include	"fns.h"
 #include	"error.h"
 
-static Queue*	keyq;
-static int kbdinuse;
+#include	<draw.h>
+#include	<memdraw.h>
+#include	"screen.h"
+
+/* Each Term has its own key queue. */
+#define	keyq	(curterm->keyq)
+#define	kbdinuse	(curterm->kbdinuse)
 
 void
 kbdkey(Rune r, int down)
@@ -40,33 +45,38 @@ static Dirtab kbddir[]={
 static void
 kbdinit(void)
 {
-	keyq = qopen(4*1024, Qcoalesce, 0, 0);
-	if(keyq == nil)
-		panic("kbdinit");
-	qnoblock(keyq, 1);
 }
 
 static Chan*
 kbdattach(char *spec)
 {
-	return devattach('b', spec);
+	Chan *c;
+	Term *t;
+
+	t = termattach();
+	c = devattach('b', spec);
+	c->dev = t->id;
+	return c;
 }
 
 static Walkqid*
 kbdwalk(Chan *c, Chan *nc, char **name, int nname)
 {
+	useterm(c);
 	return devwalk(c, nc, name,nname, kbddir, nelem(kbddir), devgen);
 }
 
 static int
 kbdstat(Chan *c, uchar *dp, int n)
 {
+	useterm(c);
 	return devstat(c, dp, n, kbddir, nelem(kbddir), devgen);
 }
 
 static Chan*
 kbdopen(Chan *c, int omode)
 {
+	useterm(c);
 	c = devopen(c, omode, kbddir, nelem(kbddir), devgen);
 	switch((ulong)c->qid.path){
 	case Qkbd:
@@ -74,6 +84,7 @@ kbdopen(Chan *c, int omode)
 			c->flag &= ~COPEN;
 			error(Einuse);
 		}
+		termopen(curterm);
 		break;
 	}
 	return c;
@@ -82,10 +93,14 @@ kbdopen(Chan *c, int omode)
 static void
 kbdclose(Chan *c)
 {
+	if(termget(c) == nil)
+		return;
 	switch((ulong)c->qid.path){
 	case Qkbd:
-		if(c->flag&COPEN)
+		if(c->flag&COPEN){
 			kbdinuse = 0;
+			termclose(curterm);
+		}
 		break;
 	}
 }
@@ -94,7 +109,7 @@ static long
 kbdread(Chan *c, void *buf, long n, vlong off)
 {
 	USED(off);
-
+	useterm(c);
 	if(n <= 0)
 		return n;
 	switch((ulong)c->qid.path){

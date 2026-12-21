@@ -34,7 +34,12 @@ dispatch. See README.md for the build, tests and file layout.
   32 bits there, but `~0UL` is 64 bits: write `~(ulong)0`.
 - `kproc` shares the namespace and fds of the caller. A kernel process
   that a client request starts must close its fd group, or it keeps
-  host pipes open.
+  host pipes open. A long-lived one calls `kprocdetach`.
+- Each SDL window is a `Term` (screen.h). A Pgrp holds its Term, so a
+  bind of `#i` gives the window to the whole namespace. Chans of `#i`,
+  `#m` and `#b` keep the Term id in `dev`. Device entry points call
+  `useterm`, which sets the per-thread `curterm` that the device state
+  macros read.
 - The `sys*` functions in syscall.c call 9front's syscalls in sysfile.c
   (renamed `ksys*`, with a `va_list`). They put the error in
   `up->syserrstr`, and assert that no error label is set when they start.

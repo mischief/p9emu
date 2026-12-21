@@ -13,8 +13,10 @@
 #include	"memdraw.h"
 #include	"screen.h"
 
-Mouseinfo	mouse;
-Cursorinfo	cursor;
+/* Each Term has its own mouse and cursor. */
+#define	mouse	(curterm->mouse)
+#define	cursor	(curterm->cursor)
+
 Cursorinfo      arrow = {
 	.lk = 0,
 	.offset = { -1, -1 },
@@ -72,31 +74,39 @@ Dirtab mousedir[]={
 static void
 mouseinit(void)
 {
-	cursor = arrow;
 }
 
 static Chan*
 mouseattach(char *spec)
 {
+	Chan *c;
+	Term *t;
+
+	t = termattach();
 	setcursor();
-	return devattach('m', spec);
+	c = devattach('m', spec);
+	c->dev = t->id;
+	return c;
 }
 
 static Walkqid*
 mousewalk(Chan *c, Chan *nc, char **name, int nname)
 {
+	useterm(c);
 	return devwalk(c, nc, name, nname, mousedir, NMOUSE, devgen);
 }
 
 static int
 mousestat(Chan *c, uchar *db, int n)
 {
+	useterm(c);
 	return devstat(c, db, n, mousedir, NMOUSE, devgen);
 }
 
 static Chan*
 mouseopen(Chan *c, int omode)
 {
+	useterm(c);
 	switch((long)c->qid.path){
 	case Qdir:
 		if(omode != OREAD)
@@ -107,6 +117,7 @@ mouseopen(Chan *c, int omode)
 			error(Einuse);
 		mouse.resize = 0;
 		mouse.lastcounter = mouse.state.counter;
+		termopen(curterm);
 		break;
 	}
 	c->mode = openmode(omode);
@@ -118,7 +129,7 @@ mouseopen(Chan *c, int omode)
 void
 mouseclose(Chan *c)
 {
-	if(!(c->flag&COPEN))
+	if(!(c->flag&COPEN) || termget(c) == nil)
 		return;
 
 	switch((long)c->qid.path) {
@@ -126,6 +137,7 @@ mouseclose(Chan *c)
 		mouse.open = 0;
 		cursor = arrow;
 		setcursor();
+		termclose(curterm);
 	}
 }
 
@@ -137,6 +149,7 @@ mouseread(Chan *c, void *va, long n, vlong offset)
 	uchar *p;
 	int b;
 	
+	useterm(c);
 	p = va;
 	switch((long)c->qid.path){
 	case Qdir:
@@ -245,6 +258,9 @@ mousewrite(Chan *c, void *va, long n, vlong offset)
 	Cmdbuf *cb;
 	Cmdtab *ct;
 	ulong msec;
+
+	useterm(c);
+
 	int b;
 
 	USED(offset);
@@ -280,7 +296,7 @@ mousewrite(Chan *c, void *va, long n, vlong offset)
 		if(p == 0)
 			error(Eshort);
 		pt.y = strtoul(p, 0, 0);
-		if(ptinrect(pt, gscreen->r))
+		if(ptinrect(pt, curterm->gscreen->r))
 			mouseset(pt);
 		return n;
 
@@ -372,17 +388,17 @@ absmousetrack(int x, int y, int b, ulong msec)
 {
 	int lastb;
 
-	if(gscreen==nil)
+	if(curterm->gscreen==nil)
 		return;
 
-	if(x < gscreen->clipr.min.x)
-		x = gscreen->clipr.min.x;
-	if(x >= gscreen->clipr.max.x)
-		x = gscreen->clipr.max.x-1;
-	if(y < gscreen->clipr.min.y)
-		y = gscreen->clipr.min.y;
-	if(y >= gscreen->clipr.max.y)
-		y = gscreen->clipr.max.y-1;
+	if(x < curterm->gscreen->clipr.min.x)
+		x = curterm->gscreen->clipr.min.x;
+	if(x >= curterm->gscreen->clipr.max.x)
+		x = curterm->gscreen->clipr.max.x-1;
+	if(y < curterm->gscreen->clipr.min.y)
+		y = curterm->gscreen->clipr.min.y;
+	if(y >= curterm->gscreen->clipr.max.y)
+		y = curterm->gscreen->clipr.max.y-1;
 
 	lock(&mouse.lk);
 	mouse.state.xy = Pt(x, y);

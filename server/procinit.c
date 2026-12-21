@@ -64,6 +64,20 @@ kproc(char *name, void (*fn)(void*), void *arg)
 	return p->pid;
 }
 
+/*
+ * For a long-lived kproc: drop the caller's fds and namespace, so they
+ * do not stay open for as long as the kproc runs.
+ */
+void
+kprocdetach(void)
+{
+	closefgrp(up->fgrp);
+	up->fgrp = nil;
+	if(up->pgrp != nil)
+		closepgrp(up->pgrp);
+	up->pgrp = newpgrp();
+}
+
 void
 pexit(char *msg, int freemem)
 {

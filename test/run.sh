@@ -79,6 +79,13 @@ ppid)
 	set -- $out
 	[ "$1" = "$2" ] && [ "$1" = "$3" ] || { echo "$out"; exit 1; }
 	;;
+draw-term)
+	# Each namespace that binds #i has its own window and draw clients.
+	a=$(run "$bin/rc" -c "bind -a '#i' /dev; cat /dev/draw/new" | awk '{print $1}') || exit 1
+	b=$(run "$bin/rc" -c "bind -a '#i' /dev; cat /dev/draw/new" | awk '{print $1}') || exit 1
+	c=$(run "$bin/rc" -c "bind -a '#i' /dev; x=\`{cat /dev/draw/new}; cat /dev/draw/new" | awk '{print $1}') || exit 1
+	[ "$a $b $c" = "1 1 2" ] || { echo "$a $b $c"; exit 1; }
+	;;
 root-mtpt)
 	# An empty mount point of #/ reads as an empty directory.
 	out=$(run "$bin/rc" -c 'ls /net.alt; echo status $status') || exit 1

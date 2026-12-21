@@ -28,12 +28,57 @@ struct Cursorinfo {
 	uchar	set[2*16];
 };
 
-extern	Memimage *gscreen;
-extern	Mouseinfo mouse;
-extern	Cursorinfo cursor;
+typedef struct Term Term;
+
+/*
+ * One window: its screen, mouse, cursor, keyboard and draw state.
+ * A process and its children share one; a process without one makes
+ * a new one when it attaches #i, #m or #b. Chans keep the id in dev.
+ */
+struct Term
+{
+	Ref;
+	int	id;
+	int	nopen;		/* draw clients, open mouse and kbd files; under termlk */
+	int	gone;		/* the window is closed; lookups fail */
+	Term	*next;
+
+	Memimage	*gscreen;
+	void	*draw;		/* devdraw's state */
+	Mouseinfo	mouse;
+	Cursorinfo	cursor;
+	Queue	*keyq;
+	int	kbdinuse;
+
+	/* For gui-sdl. */
+	Lock	lk;		/* dirty, isdirty, warp, newcur */
+	Rectangle	dirty;
+	int	isdirty;
+	Point	warp;
+	int	buttons;
+	void	*win;
+	void	*ren;
+	void	*tex;
+	void	*cur;
+	uint	winid;
+	int	ready;		/* 1: window up, -1: failed */
+	Rendez	readyr;
+};
+
+extern	__thread Term *curterm;
 extern	Cursorinfo arrow;
 
-void	screeninit(void);
+Term*	termattach(void);
+Term*	termget(Chan*);
+void	useterm(Chan*);
+Term*	termlist(void);
+void	termopen(Term*);
+void	termclose(Term*);
+
+int	guinew(Term*);
+void	guifree(Term*);
+void	drawfree(void);
+
 void	screenload(Rectangle, int, uchar *, Point, int);
 
 void	getcolor(ulong, ulong*, ulong*, ulong*);

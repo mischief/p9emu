@@ -20,7 +20,7 @@ dt_kern = static_library('dtkern', dt_kern_src,
   override_options: dt_opts,
 )
 
-p9emu_server = executable('p9emu-server', 'main.c', 'conn.c', 'devproc.c', 'devsd.c', 'gui-sdl.c', 'devtab.c', 'host.c', 'note.c', 'proc.c',
+p9emu_server = executable('p9emu-server', 'main.c', 'conn.c', 'devproc.c', 'devsd.c', 'gui-sdl.c', 'term.c', 'devtab.c', 'host.c', 'note.c', 'proc.c',
   include_directories: [p9emu_inc, dt_inc],
   c_args: srv_args + ['-DP9EMU_LIB="' + (get_option('prefix') / get_option('datadir') / 'p9emu') + '"'],
   override_options: srv_opts,

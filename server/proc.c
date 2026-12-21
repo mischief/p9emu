@@ -57,6 +57,7 @@ setgroups(Conn *nc, Proc *p, ulong flag)
 		p->egrp = up->egrp;
 		incref(p->egrp);
 	}
+
 	if(flag & P9_RFNOMNT)
 		devmask(p->pgrp, 1, nomntdevs);
 	p->slash = cclone(up->slash);

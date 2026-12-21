@@ -28,6 +28,8 @@ struct Conn {
 	char *early[5];	/* notes posted before the note socket, under notelk */
 	int nearly;
 	int notesent;	/* a note went out since the last reply */
+	int notestopping;	/* notestop runs: the note thread must not interrupt */
+	int clientgone;	/* the note socket closed: requests are interrupted */
 
 	/* For devproc, under its lock. */
 	Conn *tabnext;

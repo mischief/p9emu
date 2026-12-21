@@ -230,7 +230,6 @@ void	procwakeup(Proc*);
 int	procsleepms(ulong);
 void	procsleepend(int);
 void	osinit(void);
-void	screeninit(void);
 extern	void	terminit(void);
 extern	void	setterm(int);
 
@@ -250,6 +249,10 @@ void		forceclosefgrp(void);
 void		resrcwait(char*);
 int		nrand(int);
 ulong		msize(void*);
+void		kprocdetach(void);
+void		termhold(struct Term*);
+void		termrelease(struct Term*);
+void		postterm(struct Term*, char*);
 void		ksetenv(char*, char*, int);
 void		envcpy(Egrp*, Egrp*);
 void		closeegrp(Egrp*);

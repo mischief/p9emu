@@ -92,6 +92,12 @@ noteproc(void *v)
 			interrupt(c);
 		unlock(&c->notelk);
 	}
+	/* The client is gone: stop the request that waits for it. */
+	lock(&c->notelk);
+	c->clientgone = 1;
+	if(c->insyscall && !c->notestopping)
+		interrupt(c);
+	unlock(&c->notelk);
 	return nil;
 }
 
@@ -133,6 +139,9 @@ notestop(Conn *c)
 		free(c->early[--c->nearly]);
 	if(c->notefd < 0)
 		return;
+	lock(&c->notelk);
+	c->notestopping = 1;
+	unlock(&c->notelk);
 	shutdown(c->notefd, SHUT_RDWR);
 	if(c->hasnotethr)
 		pthread_join(c->notethr, nil);
@@ -163,7 +172,7 @@ notebegin(Conn *c, ulong nr, ulong flags, ulong seq)
 	c->insyscall = 1;
 	c->psstate = psname(nr);
 	c->curseq = seq;
-	if((flags & P9EMU_WIRE_FNOTE) || c->intrseq == seq)
+	if((flags & P9EMU_WIRE_FNOTE) || c->intrseq == seq || c->clientgone)
 		up->notepending = 1;
 	unlock(&c->notelk);
 }

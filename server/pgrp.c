@@ -56,6 +56,7 @@ closepgrp(Pgrp *p)
 		}
 	}
 	free(p->index);
+	termrelease(p->term);
 	free(p);
 }
 
@@ -82,6 +83,8 @@ pgrpcpy(Pgrp *to, Pgrp *from, int flag)
 		goto Done;
 
 	to->mountid = from->mountid;
+	if((to->term = from->term) != nil)
+		termhold(to->term);
 	for(i = 0; i < MNTHASH; i++) {
 		l = &to->mnthash[i];
 		for(f = from->mnthash[i]; f != nil; f = f->hash) {

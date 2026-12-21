@@ -470,6 +470,7 @@ closeproc(void *)
 {
 	Chan *c;
 
+	kprocdetach();
 	for(;;){
 		c = closechandeq();
 		if(c == nil) {

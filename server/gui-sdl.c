@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 /*
- * The screen, mouse, keyboard and snarf buffer for devdraw, in an SDL2
- * window. The window opens on the first attach of #i. One kernel
- * process owns SDL: other threads send it events and wait for it.
+ * The screens, mice, keyboards and snarf buffer for devdraw, one SDL2
+ * window for each Term. One kernel process owns SDL: other threads
+ * send it events and wait for it.
  */
 #include "u.h"
 #include <SDL2/SDL.h>
@@ -18,32 +18,23 @@
 
 #undef close
 
-Memimage *gscreen;
-
 enum {
 	Wdefault = 1024,
 	Hdefault = 768,
 	/* Requests in a user event. */
-	Reqcursor = 0,
+	Reqnew = 0,
+	Reqfree,
+	Reqcursor,
 	Reqwarp,
 	Reqclipread,
 	Reqclipwrite,
 };
 
 static struct {
-	QLock	startlk;	/* one screeninit at a time */
+	QLock	startlk;	/* one start at a time */
 	Rendez	startr;
-	int	started;	/* 1: window up, -1: SDL failed */
-
-	SDL_Window	*win;
-	SDL_Renderer	*ren;
-	SDL_Texture	*tex;
+	int	started;	/* 1: SDL up, -1: SDL failed */
 	Uint32	evtype;		/* first user event type */
-
-	Lock	lk;		/* the fields below */
-	Rectangle	dirty;
-	int	isdirty;
-	Point	warp;
 
 	QLock	cliplk;		/* one clipboard request at a time */
 	Rendez	clipr;
@@ -52,115 +43,177 @@ static struct {
 } sdl;
 
 static void
-request(int code)
+request(int code, Term *t)
 {
 	SDL_Event e;
 
 	memset(&e, 0, sizeof e);
 	e.type = sdl.evtype;
 	e.user.code = code;
+	e.user.data1 = t;
 	SDL_PushEvent(&e);
 }
 
 /* Make gscreen and the texture for a window of w by h. Hold drawlock. */
 static int
-newscreen(int w, int h)
+newscreen(Term *t, int w, int h)
 {
 	Memimage *m;
+	SDL_Texture *tex;
 
 	m = allocmemimage(Rect(0, 0, w, h), XRGB32);
 	if(m == nil)
 		return -1;
 	memfillcolor(m, DBlack);
-	if(sdl.tex != nil)
-		SDL_DestroyTexture(sdl.tex);
-	sdl.tex = SDL_CreateTexture(sdl.ren, SDL_PIXELFORMAT_XRGB8888,
+	tex = SDL_CreateTexture(t->ren, SDL_PIXELFORMAT_XRGB8888,
 		SDL_TEXTUREACCESS_STREAMING, w, h);
-	if(sdl.tex == nil){
+	if(tex == nil){
 		freememimage(m);
 		return -1;
 	}
-	if(gscreen != nil)
-		freememimage(gscreen);
-	gscreen = m;
+	if(t->tex != nil)
+		SDL_DestroyTexture(t->tex);
+	t->tex = tex;
+	if(t->gscreen != nil)
+		freememimage(t->gscreen);
+	t->gscreen = m;
 	return 0;
 }
 
 /* Copy the changed part of gscreen to the window. */
 static void
-present(void)
+present(Term *t)
 {
 	Rectangle r;
 	SDL_Rect sr;
 	int dirty;
 
 	qlock(&drawlock);
-	lock(&sdl.lk);
-	r = sdl.dirty;
-	dirty = sdl.isdirty;
-	sdl.isdirty = 0;
-	unlock(&sdl.lk);
-	if(dirty && gscreen != nil && rectclip(&r, gscreen->r)){
+	lock(&t->lk);
+	r = t->dirty;
+	dirty = t->isdirty;
+	t->isdirty = 0;
+	unlock(&t->lk);
+	if(dirty && t->gscreen != nil && rectclip(&r, t->gscreen->r)){
 		sr.x = r.min.x;
 		sr.y = r.min.y;
 		sr.w = Dx(r);
 		sr.h = Dy(r);
-		SDL_UpdateTexture(sdl.tex, &sr, byteaddr(gscreen, r.min),
-			gscreen->width*sizeof(u32int));
+		SDL_UpdateTexture(t->tex, &sr, byteaddr(t->gscreen, r.min),
+			t->gscreen->width*sizeof(u32int));
 	}
 	qunlock(&drawlock);
-	SDL_RenderClear(sdl.ren);
-	SDL_RenderCopy(sdl.ren, sdl.tex, nil, nil);
-	SDL_RenderPresent(sdl.ren);
+	SDL_RenderClear(t->ren);
+	SDL_RenderCopy(t->ren, t->tex, nil, nil);
+	SDL_RenderPresent(t->ren);
 }
 
 static void
-resize(int w, int h)
+resize(Term *t, int w, int h)
 {
+	curterm = t;
 	qlock(&drawlock);
-	if(gscreen != nil && Dx(gscreen->r) == w && Dy(gscreen->r) == h){
+	if(t->gscreen != nil && Dx(t->gscreen->r) == w && Dy(t->gscreen->r) == h){
 		qunlock(&drawlock);
 		return;
 	}
-	if(newscreen(w, h) < 0){
+	if(newscreen(t, w, h) < 0){
 		qunlock(&drawlock);
 		return;
 	}
 	deletescreenimage();
 	resetscreenimage();
 	qunlock(&drawlock);
-	lock(&sdl.lk);
-	sdl.dirty = gscreen->r;
-	sdl.isdirty = 1;
-	unlock(&sdl.lk);
+	lock(&t->lk);
+	t->dirty = t->gscreen->r;
+	t->isdirty = 1;
+	unlock(&t->lk);
+}
+
+static void
+winnew(Term *t)
+{
+	SDL_Window *w;
+
+	w = SDL_CreateWindow("p9emu", SDL_WINDOWPOS_UNDEFINED,
+		SDL_WINDOWPOS_UNDEFINED, Wdefault, Hdefault, SDL_WINDOW_RESIZABLE);
+	if(w == nil)
+		goto fail;
+	t->win = w;
+	t->ren = SDL_CreateRenderer(w, -1, 0);
+	if(t->ren == nil)
+		t->ren = SDL_CreateRenderer(w, -1, SDL_RENDERER_SOFTWARE);
+	if(t->ren == nil)
+		goto fail;
+	qlock(&drawlock);
+	if(newscreen(t, Wdefault, Hdefault) < 0){
+		qunlock(&drawlock);
+		goto fail;
+	}
+	qunlock(&drawlock);
+	t->winid = SDL_GetWindowID(w);
+	t->ready = 1;
+	wakeup(&t->readyr);
+	return;
+fail:
+	print("p9emu-server: no window: %s\n", SDL_GetError());
+	if(t->ren != nil)
+		SDL_DestroyRenderer(t->ren);
+	if(t->win != nil)
+		SDL_DestroyWindow(t->win);
+	t->ren = t->win = nil;
+	t->ready = -1;
+	wakeup(&t->readyr);
+}
+
+static void
+winfree(Term *t)
+{
+	curterm = t;
+	qlock(&drawlock);
+	drawfree();
+	if(t->gscreen != nil)
+		freememimage(t->gscreen);
+	t->gscreen = nil;
+	qunlock(&drawlock);
+	if(t->tex != nil)
+		SDL_DestroyTexture(t->tex);
+	SDL_DestroyRenderer(t->ren);
+	SDL_DestroyWindow(t->win);
+	if(t->cur != nil)
+		SDL_FreeCursor(t->cur);
+	t->tex = t->ren = t->win = t->cur = nil;
+	t->winid = 0;
+	qfree(t->keyq);
+	t->keyq = nil;
 }
 
 /* Plan 9 cursor: set bits are black, clr bits white. */
 static void
-newcursor(void)
+newcursor(Term *t)
 {
-	static SDL_Cursor *cur;
 	SDL_Cursor *c;
 	uchar data[32], mask[32];
 	int i, hx, hy;
 
-	lock(&cursor.lk);
+	lock(&t->cursor.lk);
 	for(i = 0; i < 32; i++){
-		data[i] = cursor.set[i];
-		mask[i] = cursor.set[i] | cursor.clr[i];
+		data[i] = t->cursor.set[i];
+		mask[i] = t->cursor.set[i] | t->cursor.clr[i];
 	}
-	hx = -cursor.offset.x;
-	hy = -cursor.offset.y;
-	unlock(&cursor.lk);
+	hx = -t->cursor.offset.x;
+	hy = -t->cursor.offset.y;
+	unlock(&t->cursor.lk);
 	hx = hx < 0 ? 0 : hx > 15 ? 15 : hx;
 	hy = hy < 0 ? 0 : hy > 15 ? 15 : hy;
 	c = SDL_CreateCursor(data, mask, 16, 16, hx, hy);
 	if(c == nil)
 		return;
-	SDL_SetCursor(c);
-	if(cur != nil)
-		SDL_FreeCursor(cur);
-	cur = c;
+	if(SDL_GetMouseFocus() == t->win)
+		SDL_SetCursor(c);
+	if(t->cur != nil)
+		SDL_FreeCursor(t->cur);
+	t->cur = c;
 }
 
 static void
@@ -178,8 +231,17 @@ clipop(int code)
 	wakeup(&sdl.clipr);
 }
 
-/* Buttons from the events, not SDL_GetMouseState: that is the state after the queue. */
-static int buttons;
+/* The live term of an SDL window. */
+static Term*
+winterm(Uint32 id)
+{
+	Term *t;
+
+	for(t = termlist(); t != nil; t = t->next)
+		if(t->winid == id && t->win != nil)
+			return t;
+	return nil;
+}
 
 static int
 buttonbit(int sdlbutton)
@@ -259,37 +321,101 @@ text(char *s)
 }
 
 static void
+userevent(SDL_Event *e)
+{
+	Term *t;
+
+	t = e->user.data1;
+	switch(e->user.code){
+	case Reqnew:
+		winnew(t);
+		break;
+	case Reqfree:
+		winfree(t);
+		break;
+	case Reqcursor:
+		if(t->win != nil)
+			newcursor(t);
+		break;
+	case Reqwarp:
+		if(t->win == nil)
+			break;
+		lock(&t->lk);
+		SDL_WarpMouseInWindow(t->win, t->warp.x, t->warp.y);
+		unlock(&t->lk);
+		break;
+	case Reqclipread:
+	case Reqclipwrite:
+		clipop(e->user.code);
+		break;
+	}
+}
+
+static Uint32
+eventwin(SDL_Event *e)
+{
+	switch(e->type){
+	case SDL_WINDOWEVENT:		return e->window.windowID;
+	case SDL_MOUSEMOTION:		return e->motion.windowID;
+	case SDL_MOUSEBUTTONDOWN:
+	case SDL_MOUSEBUTTONUP:		return e->button.windowID;
+	case SDL_MOUSEWHEEL:		return e->wheel.windowID;
+	case SDL_KEYDOWN:
+	case SDL_KEYUP:			return e->key.windowID;
+	case SDL_TEXTINPUT:		return e->text.windowID;
+	}
+	return 0;
+}
+
+static void
 event(SDL_Event *e)
 {
+	Term *t;
 	int b;
 
+	if(e->type == sdl.evtype){
+		userevent(e);
+		return;
+	}
+	if((t = winterm(eventwin(e))) == nil)
+		return;
+	curterm = t;
 	switch(e->type){
-	case SDL_QUIT:
-		/* The window closes; the processes that use it keep running. */
-		SDL_HideWindow(sdl.win);
-		break;
 	case SDL_WINDOWEVENT:
-		if(e->window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
-			resize(e->window.data1, e->window.data2);
-		else if(e->window.event == SDL_WINDOWEVENT_EXPOSED)
-			present();
+		switch(e->window.event){
+		case SDL_WINDOWEVENT_CLOSE:
+			/* As when a rio window is deleted. */
+			SDL_HideWindow(t->win);
+			postterm(t, "hangup");
+			break;
+		case SDL_WINDOWEVENT_SIZE_CHANGED:
+			resize(t, e->window.data1, e->window.data2);
+			break;
+		case SDL_WINDOWEVENT_EXPOSED:
+			present(t);
+			break;
+		case SDL_WINDOWEVENT_ENTER:
+			if(t->cur != nil)
+				SDL_SetCursor(t->cur);
+			break;
+		}
 		break;
 	case SDL_MOUSEMOTION:
-		absmousetrack(e->motion.x, e->motion.y, buttons, e->motion.timestamp);
+		absmousetrack(e->motion.x, e->motion.y, t->buttons, e->motion.timestamp);
 		break;
 	case SDL_MOUSEBUTTONDOWN:
-		buttons |= buttonbit(e->button.button);
-		absmousetrack(e->button.x, e->button.y, buttons, e->button.timestamp);
+		t->buttons |= buttonbit(e->button.button);
+		absmousetrack(e->button.x, e->button.y, t->buttons, e->button.timestamp);
 		break;
 	case SDL_MOUSEBUTTONUP:
-		buttons &= ~buttonbit(e->button.button);
-		absmousetrack(e->button.x, e->button.y, buttons, e->button.timestamp);
+		t->buttons &= ~buttonbit(e->button.button);
+		absmousetrack(e->button.x, e->button.y, t->buttons, e->button.timestamp);
 		break;
 	case SDL_MOUSEWHEEL:
 		b = e->wheel.y > 0 ? 8 : e->wheel.y < 0 ? 16 : 0;
 		if(b != 0){
-			absmousetrack(mouse.state.xy.x, mouse.state.xy.y, buttons|b, e->wheel.timestamp);
-			absmousetrack(mouse.state.xy.x, mouse.state.xy.y, buttons, e->wheel.timestamp);
+			absmousetrack(t->mouse.state.xy.x, t->mouse.state.xy.y, t->buttons|b, e->wheel.timestamp);
+			absmousetrack(t->mouse.state.xy.x, t->mouse.state.xy.y, t->buttons, e->wheel.timestamp);
 		}
 		break;
 	case SDL_KEYDOWN:
@@ -299,80 +425,44 @@ event(SDL_Event *e)
 	case SDL_TEXTINPUT:
 		text(e->text.text);
 		break;
-	default:
-		if(e->type != sdl.evtype)
-			break;
-		switch(e->user.code){
-		case Reqcursor:
-			newcursor();
-			break;
-		case Reqwarp:
-			lock(&sdl.lk);
-			SDL_WarpMouseInWindow(sdl.win, sdl.warp.x, sdl.warp.y);
-			unlock(&sdl.lk);
-			break;
-		case Reqclipread:
-		case Reqclipwrite:
-			clipop(e->user.code);
-			break;
-		}
 	}
-}
-
-static int
-start(void)
-{
-	/* The server keeps its own SIGINT and SIGTERM. */
-	SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
-	if(SDL_Init(SDL_INIT_VIDEO) < 0)
-		return -1;
-	sdl.evtype = SDL_RegisterEvents(1);
-	sdl.win = SDL_CreateWindow("p9emu", SDL_WINDOWPOS_UNDEFINED,
-		SDL_WINDOWPOS_UNDEFINED, Wdefault, Hdefault, SDL_WINDOW_RESIZABLE);
-	if(sdl.evtype == (Uint32)-1 || sdl.win == nil)
-		return -1;
-	sdl.ren = SDL_CreateRenderer(sdl.win, -1, 0);
-	if(sdl.ren == nil)
-		sdl.ren = SDL_CreateRenderer(sdl.win, -1, SDL_RENDERER_SOFTWARE);
-	if(sdl.ren == nil)
-		return -1;
-	memimageinit();
-	qlock(&drawlock);
-	if(newscreen(Wdefault, Hdefault) < 0){
-		qunlock(&drawlock);
-		return -1;
-	}
-	qunlock(&drawlock);
-	return 0;
 }
 
 static void
 sdlproc(void *a)
 {
 	SDL_Event e;
+	Term *t;
 	int dirty;
 
 	USED(a);
-	/* kproc shares the fds of the first drawing process: do not keep them. */
-	closefgrp(up->fgrp);
-	up->fgrp = nil;
-	sdl.started = start() < 0 ? -1 : 1;
-	if(sdl.started < 0)
+	kprocdetach();
+	/* The server keeps its own SIGINT and SIGTERM. */
+	SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+	if(SDL_Init(SDL_INIT_VIDEO) < 0 || (sdl.evtype = SDL_RegisterEvents(1)) == (Uint32)-1){
 		print("p9emu-server: no screen: %s\n", SDL_GetError());
-	wakeup(&sdl.startr);
-	if(sdl.started < 0)
+		sdl.started = -1;
+		wakeup(&sdl.startr);
 		return;
+	}
+	memimageinit();
+	sdl.started = 1;
+	wakeup(&sdl.startr);
 	for(;;){
 		/* Wake at frame rate at most, so a long redraw is one present. */
 		if(SDL_WaitEventTimeout(&e, 16))
 			do
 				event(&e);
 			while(SDL_PollEvent(&e));
-		lock(&sdl.lk);
-		dirty = sdl.isdirty;
-		unlock(&sdl.lk);
-		if(dirty)
-			present();
+		for(t = termlist(); t != nil; t = t->next){
+			if(t->win == nil)
+				continue;
+			lock(&t->lk);
+			dirty = t->isdirty;
+			unlock(&t->lk);
+			if(dirty)
+				present(t);
+		}
 	}
 }
 
@@ -383,8 +473,15 @@ started(void *a)
 	return sdl.started != 0;
 }
 
-void
-screeninit(void)
+static int
+ready(void *a)
+{
+	return ((Term*)a)->ready != 0;
+}
+
+/* Open a window for t. */
+int
+guinew(Term *t)
 {
 	qlock(&sdl.startlk);
 	if(sdl.started == 0){
@@ -392,32 +489,49 @@ screeninit(void)
 		sleep(&sdl.startr, started, nil);
 	}
 	qunlock(&sdl.startlk);
+	if(sdl.started < 0)
+		return -1;
+	request(Reqnew, t);
+	sleep(&t->readyr, ready, t);
+	return t->ready > 0 ? 0 : -1;
+}
+
+void
+guifree(Term *t)
+{
+	request(Reqfree, t);
 }
 
 Memdata*
 attachscreen(Rectangle *r, ulong *chan, int *depth, int *width, int *softscreen)
 {
-	if(gscreen == nil)
+	Memimage *g;
+
+	g = curterm->gscreen;
+	if(g == nil)
 		return nil;
-	*r = gscreen->clipr;
-	*chan = gscreen->chan;
-	*depth = gscreen->depth;
-	*width = gscreen->width;
+	*r = g->clipr;
+	*chan = g->chan;
+	*depth = g->depth;
+	*width = g->width;
 	*softscreen = 1;
-	gscreen->data->ref++;
-	return gscreen->data;
+	g->data->ref++;
+	return g->data;
 }
 
 void
 flushmemscreen(Rectangle r)
 {
-	lock(&sdl.lk);
-	if(sdl.isdirty)
-		combinerect(&sdl.dirty, r);
+	Term *t;
+
+	t = curterm;
+	lock(&t->lk);
+	if(t->isdirty)
+		combinerect(&t->dirty, r);
 	else
-		sdl.dirty = r;
-	sdl.isdirty = 1;
-	unlock(&sdl.lk);
+		t->dirty = r;
+	t->isdirty = 1;
+	unlock(&t->lk);
 }
 
 void
@@ -430,19 +544,19 @@ screensize(Rectangle r, ulong chan)
 void
 setcursor(void)
 {
-	if(sdl.started > 0)
-		request(Reqcursor);
+	request(Reqcursor, curterm);
 }
 
 void
 mouseset(Point p)
 {
-	if(sdl.started <= 0)
-		return;
-	lock(&sdl.lk);
-	sdl.warp = p;
-	unlock(&sdl.lk);
-	request(Reqwarp);
+	Term *t;
+
+	t = curterm;
+	lock(&t->lk);
+	t->warp = p;
+	unlock(&t->lk);
+	request(Reqwarp, t);
 }
 
 static int
@@ -462,7 +576,7 @@ clipcall(int code, char *s)
 	qlock(&sdl.cliplk);
 	sdl.clip = s;
 	sdl.clipdone = 0;
-	request(code);
+	request(code, nil);
 	sleep(&sdl.clipr, clipdone, nil);
 	r = sdl.clip;
 	sdl.clip = nil;

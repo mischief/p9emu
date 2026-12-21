@@ -150,17 +150,22 @@ struct DScreen
 	DScreen*	next;
 };
 
-static	Draw		sdraw;
 	QLock		drawlock;
 
-static	Memimage	*screenimage;
-static	DImage*		screendimage;
-static	char		screenname[40];
-static	int		screennameid;
-
-static	Rectangle	flushrect;
-static	int		waste;
-static	DScreen*	dscreen;
+/* The draw state of one Term. */
+typedef struct Drawstate Drawstate;
+struct Drawstate
+{
+	Draw		sdraw;
+	Memimage	*screenimage;
+	DImage*		screendimage;
+	char		screenname[40];
+	int		screennameid;
+	Rectangle	flushrect;
+	int		waste;
+	DScreen*	dscreen;
+};
+#define	DS	((Drawstate*)curterm->draw)
 extern	void		flushmemscreen(Rectangle);
 	void		drawmesg(Client*, void*, int);
 	void		drawuninstall(Client*, int);
@@ -267,8 +272,8 @@ drawgen(Chan *c, char*, Dirtab*, int, int s, Dir *dp)
 			devdir(c, q, "new", 0, eve, 0666, dp);
 			return 1;
 		}
-		if(s <= sdraw.nclient){
-			cl = sdraw.client[s-1];
+		if(s <= DS->sdraw.nclient){
+			cl = DS->sdraw.client[s-1];
 			if(cl == nil)
 				return 0;
 			sprint(up->genbuf, "%d", cl->clientid);
@@ -362,41 +367,41 @@ addflush(Rectangle r)
 	int abb, ar, anbb;
 	Rectangle nbb;
 
-	if(sdraw.softscreen==0 || screenimage == nil || !rectclip(&r, screenimage->r))
+	if(DS->sdraw.softscreen==0 || DS->screenimage == nil || !rectclip(&r, DS->screenimage->r))
 		return;
-	if(flushrect.min.x >= flushrect.max.x){
-		flushrect = r;
-		waste = 0;
+	if(DS->flushrect.min.x >= DS->flushrect.max.x){
+		DS->flushrect = r;
+		DS->waste = 0;
 		return;
 	}
-	nbb = flushrect;
+	nbb = DS->flushrect;
 	combinerect(&nbb, r);
 	ar = Dx(r)*Dy(r);
-	abb = Dx(flushrect)*Dy(flushrect);
+	abb = Dx(DS->flushrect)*Dy(DS->flushrect);
 	anbb = Dx(nbb)*Dy(nbb);
 	/*
 	 * Area of new waste is area of new bb minus area of old bb,
 	 * less the area of the new segment, which we assume is not waste.
 	 * This could be negative, but that's OK.
 	 */
-	waste += anbb-abb - ar;
-	if(waste < 0)
-		waste = 0;
+	DS->waste += anbb-abb - ar;
+	if(DS->waste < 0)
+		DS->waste = 0;
 	/*
 	 * absorb if:
 	 *	total area is small
 	 *	waste is less than half total area
 	 * 	rectangles touch
 	 */
-	if(anbb<=1024 || waste*2<anbb || rectXrect(flushrect, r)){
-		flushrect = nbb;
+	if(anbb<=1024 || DS->waste*2<anbb || rectXrect(DS->flushrect, r)){
+		DS->flushrect = nbb;
 		return;
 	}
 	/* emit current state */
-	if(flushrect.min.x < flushrect.max.x)
-		flushmemscreen(flushrect);
-	flushrect = r;
-	waste = 0;
+	if(DS->flushrect.min.x < DS->flushrect.max.x)
+		flushmemscreen(DS->flushrect);
+	DS->flushrect = r;
+	DS->waste = 0;
 }
 
 static
@@ -406,13 +411,13 @@ dstflush(int dstid, Memimage *dst, Rectangle r)
 	Memlayer *l;
 
 	if(dstid == 0){
-		combinerect(&flushrect, r);
+		combinerect(&DS->flushrect, r);
 		return;
 	}
-	if(screenimage == nil || dst == nil || (l = dst->layer) == nil)
+	if(DS->screenimage == nil || dst == nil || (l = dst->layer) == nil)
 		return;
 	do{
-		if(l->screen->image->data != screenimage->data)
+		if(l->screen->image->data != DS->screenimage->data)
 			return;
 		r = rectaddpt(r, l->delta);
 		l = l->screen->image->layer;
@@ -423,9 +428,9 @@ dstflush(int dstid, Memimage *dst, Rectangle r)
 void
 drawflush(void)
 {
-	if(screenimage && flushrect.min.x < flushrect.max.x)
-		flushmemscreen(flushrect);
-	flushrect = Rect(10000, 10000, -10000, -10000);
+	if(DS->screenimage && DS->flushrect.min.x < DS->flushrect.max.x)
+		flushmemscreen(DS->flushrect);
+	DS->flushrect = Rect(10000, 10000, -10000, -10000);
 }
 
 static
@@ -442,8 +447,8 @@ drawlookupname(int n, char *str)
 {
 	DName *name, *ename;
 
-	name = sdraw.name;
-	ename = &name[sdraw.nname];
+	name = DS->sdraw.name;
+	ename = &name[DS->sdraw.nname];
 	for(; name<ename; name++)
 		if(drawcmp(name->name, str, n) == 0)
 			return name;
@@ -490,7 +495,7 @@ drawlookupdscreen(int id)
 {
 	DScreen *s;
 
-	s = dscreen;
+	s = DS->dscreen;
 	while(s){
 		if(s->id == id)
 			return s;
@@ -589,9 +594,9 @@ drawinstallscreen(Client *client, DScreen *d, int id, DImage *dimage, DImage *df
 		d->id = id;
 		d->screen = s;
 		d->public = public;
-		d->next = dscreen;
+		d->next = DS->dscreen;
 		d->owner = client;
-		dscreen = d;
+		DS->dscreen = d;
 	}
 	c->dscreen = d;
 	d->ref++;
@@ -606,9 +611,9 @@ drawdelname(DName *name)
 	int i;
 
 	free(name->name);
-	i = name-sdraw.name;
-	memmove(name, name+1, (sdraw.nname-(i+1))*sizeof(DName));
-	sdraw.nname--;
+	i = name-DS->sdraw.name;
+	memmove(name, name+1, (DS->sdraw.nname-(i+1))*sizeof(DName));
+	DS->sdraw.nname--;
 }
 
 void
@@ -621,9 +626,9 @@ drawfreedscreen(DScreen *this)
 		print("negative ref in drawfreedscreen\n");
 	if(this->ref > 0)
 		return;
-	ds = dscreen;
+	ds = DS->dscreen;
 	if(ds == this){
-		dscreen = this->next;
+		DS->dscreen = this->next;
 		goto Found;
 	}
 	while((next = ds->next) != nil){
@@ -658,9 +663,9 @@ drawfreedimage(DImage *dimage)
 		return;
 
 	/* any names? */
-	for(i=0; i<sdraw.nname; )
-		if(sdraw.name[i].dimage == dimage)
-			drawdelname(sdraw.name+i);
+	for(i=0; i<DS->sdraw.nname; )
+		if(DS->sdraw.name[i].dimage == dimage)
+			drawdelname(DS->sdraw.name+i);
 		else
 			i++;
 	if(dimage->fromname){	/* acquired by name; owned by someone else*/
@@ -670,7 +675,7 @@ drawfreedimage(DImage *dimage)
 	ds = dimage->dscreen;
 	if(ds){
 		l = dimage->image;
-		if(screenimage && l->data == screenimage->data)
+		if(DS->screenimage && l->data == DS->screenimage->data)
 			addflush(l->layer->screenr);
 		if(l->layer->refreshfn == drawrefresh)	/* else true owner will clean up */
 			free(l->layer->refreshptr);
@@ -739,22 +744,22 @@ drawaddname(Client *client, DImage *di, int n, char *str)
 {
 	DName *name, *ename, *new, *t;
 
-	name = sdraw.name;
-	ename = &name[sdraw.nname];
+	name = DS->sdraw.name;
+	ename = &name[DS->sdraw.nname];
 	for(; name<ename; name++)
 		if(drawcmp(name->name, str, n) == 0)
 			error(Enameused);
-	t = smalloc((sdraw.nname+1)*sizeof(DName));
-	memmove(t, sdraw.name, sdraw.nname*sizeof(DName));
-	free(sdraw.name);
-	sdraw.name = t;
-	new = &sdraw.name[sdraw.nname++];
+	t = smalloc((DS->sdraw.nname+1)*sizeof(DName));
+	memmove(t, DS->sdraw.name, DS->sdraw.nname*sizeof(DName));
+	free(DS->sdraw.name);
+	DS->sdraw.name = t;
+	new = &DS->sdraw.name[DS->sdraw.nname++];
 	new->name = smalloc(n+1);
 	memmove(new->name, str, n);
 	new->name[n] = 0;
 	new->dimage = di;
 	new->client = client;
-	new->vers = ++sdraw.vers;
+	new->vers = ++DS->sdraw.vers;
 }
 
 Client*
@@ -763,19 +768,19 @@ drawnewclient(void)
 	Client *cl, **cp;
 	int i;
 
-	for(i=0; i<sdraw.nclient; i++){
-		cl = sdraw.client[i];
+	for(i=0; i<DS->sdraw.nclient; i++){
+		cl = DS->sdraw.client[i];
 		if(cl == 0)
 			break;
 	}
-	if(i == sdraw.nclient){
-		cp = malloc((sdraw.nclient+1)*sizeof(Client*));
+	if(i == DS->sdraw.nclient){
+		cp = malloc((DS->sdraw.nclient+1)*sizeof(Client*));
 		if(cp == 0)
 			return 0;
-		memmove(cp, sdraw.client, sdraw.nclient*sizeof(Client*));
-		free(sdraw.client);
-		sdraw.client = cp;
-		sdraw.nclient++;
+		memmove(cp, DS->sdraw.client, DS->sdraw.nclient*sizeof(Client*));
+		free(DS->sdraw.client);
+		DS->sdraw.client = cp;
+		DS->sdraw.nclient++;
 		cp[i] = 0;
 	}
 	cl = malloc(sizeof(Client));
@@ -783,9 +788,9 @@ drawnewclient(void)
 		return 0;
 	memset(cl, 0, sizeof(Client));
 	cl->slot = i;
-	cl->clientid = ++sdraw.clientid;
+	cl->clientid = ++DS->sdraw.clientid;
 	cl->op = SoverD;
-	sdraw.client[i] = cl;
+	DS->sdraw.client[i] = cl;
 	return cl;
 }
 
@@ -808,7 +813,7 @@ drawclientofpath(ulong path)
 	slot = CLIENTPATH(path);
 	if(slot == 0)
 		return nil;
-	cl = sdraw.client[slot-1];
+	cl = DS->sdraw.client[slot-1];
 	if(cl==0 || cl->clientid==0)
 		return nil;
 	return cl;
@@ -888,7 +893,7 @@ makescreenimage(void)
 	Memimage *i;
 	Rectangle r;
 
-	if((md = attachscreen(&r, &chan, &depth, &width, &sdraw.softscreen)) == nil)
+	if((md = attachscreen(&r, &chan, &depth, &width, &DS->sdraw.softscreen)) == nil)
 		return nil;
 	assert(md->ref > 0);
 	if((i = allocmemimaged(r, chan, md)) == nil){
@@ -904,8 +909,8 @@ makescreenimage(void)
 		return nil;
 	}
 	if(!waserror()){
-		snprint(screenname, sizeof screenname, "noborder.screen.%d", ++screennameid);
-		drawaddname(nil, di, strlen(screenname), screenname);
+		snprint(DS->screenname, sizeof DS->screenname, "noborder.screen.%d", ++DS->screennameid);
+		drawaddname(nil, di, strlen(DS->screenname), DS->screenname);
 		poperror();
 	}
 	return di;
@@ -914,14 +919,14 @@ makescreenimage(void)
 static int
 initscreenimage(void)
 {
-	if(screenimage != nil)
+	if(DS->screenimage != nil)
 		return 1;
 
-	screendimage = makescreenimage();
-	if(screendimage == nil)
+	DS->screendimage = makescreenimage();
+	if(DS->screendimage == nil)
 		return 0;
-	screenimage = screendimage->image;
-// iprint("initscreenimage %p %p\n", screendimage, screenimage);
+	DS->screenimage = DS->screendimage->image;
+// iprint("initscreenimage %p %p\n", DS->screendimage, DS->screenimage);
 	mouseresize();
 	return 1;
 }
@@ -929,14 +934,14 @@ initscreenimage(void)
 void
 deletescreenimage(void)
 {
-	if(screenimage){
-		/* will be freed via screendimage; disable */
-		screenimage->clipr = ZR;
-		screenimage = nil;
+	if(DS->screenimage){
+		/* will be freed via DS->screendimage; disable */
+		DS->screenimage->clipr = ZR;
+		DS->screenimage = nil;
 	}
-	if(screendimage){
-		drawfreedimage(screendimage);
-		screendimage = nil;
+	if(DS->screendimage){
+		drawfreedimage(DS->screendimage);
+		DS->screendimage = nil;
 	}
 }
 
@@ -949,21 +954,47 @@ resetscreenimage(void)
 static Chan*
 drawattach(char *spec)
 {
-	if(gscreen == nil)
-		screeninit();
+	Chan *c;
+	Term *t;
+
+	t = termattach();
 	dlock();
+	if(t->draw == nil && (t->draw = mallocz(sizeof(Drawstate), 1)) == nil){
+		dunlock();
+		error(Enomem);
+	}
 	if(!initscreenimage()){
 		dunlock();
 		error("no frame buffer");
 	}
 	dunlock();
-	return devattach('i', spec);
+	c = devattach('i', spec);
+	c->dev = t->id;
+	return c;
+}
+
+/* Free the draw state of curterm, which has no clients. Hold drawlock. */
+void
+drawfree(void)
+{
+	int i;
+
+	if(DS == nil)
+		return;
+	deletescreenimage();
+	for(i=0; i<DS->sdraw.nname; i++)
+		free(DS->sdraw.name[i].name);
+	free(DS->sdraw.name);
+	free(DS->sdraw.client);
+	free(DS);
+	curterm->draw = nil;
 }
 
 static Walkqid*
 drawwalk(Chan *c, Chan *nc, char **name, int nname)
 {
-	if(screenimage == nil)
+	useterm(c);
+	if(DS->screenimage == nil)
 		error("no frame buffer");
 	return devwalk(c, nc, name, nname, 0, 0, drawgen);
 }
@@ -971,6 +1002,7 @@ drawwalk(Chan *c, Chan *nc, char **name, int nname)
 static int
 drawstat(Chan *c, uchar *db, int n)
 {
+	useterm(c);
 	return devstat(c, db, n, 0, 0, drawgen);
 }
 
@@ -981,6 +1013,7 @@ drawopen(Chan *c, int omode)
 	DName *dn;
 	DImage *di;
 
+	useterm(c);
 	if(c->qid.type & QTDIR){
 		c = devopen(c, omode, 0, 0, drawgen);
 		c->iounit = IOUNIT;
@@ -996,6 +1029,7 @@ drawopen(Chan *c, int omode)
 		cl = drawnewclient();
 		if(cl == 0)
 			error(Enodev);
+		termopen(curterm);
 		c->qid.path = Qctl|((cl->slot+1)<<QSHIFT);
 	}
 
@@ -1011,8 +1045,8 @@ drawopen(Chan *c, int omode)
 		if(cl->busy)
 			error(Einuse);
 		cl->busy = 1;
-		flushrect = Rect(10000, 10000, -10000, -10000);
-		dn = drawlookupname(strlen(screenname), screenname);
+		DS->flushrect = Rect(10000, 10000, -10000, -10000);
+		dn = drawlookupname(strlen(DS->screenname), DS->screenname);
 		if(dn == 0)
 			error("draw: cannot happen 2");
 		if(drawinstall(cl, 0, dn->dimage->image, 0) == 0)
@@ -1021,8 +1055,8 @@ drawopen(Chan *c, int omode)
 		if(di == 0)
 			error("draw: cannot happen 1");
 		di->vers = dn->vers;
-		di->name = smalloc(strlen(screenname)+1);
-		strcpy(di->name, screenname);
+		di->name = smalloc(strlen(DS->screenname)+1);
+		strcpy(di->name, DS->screenname);
 		di->fromname = dn->dimage;
 		di->fromname->ref++;
 		incref(&cl->r);
@@ -1054,6 +1088,8 @@ drawclose(Chan *c)
 
 	if(QID(c->qid) < Qcolormap)	/* Qtopdir, Qnew, Q3rd, Q2nd have no client */
 		return;
+	if(termget(c) == nil)
+		return;
 	dlock();
 	if(waserror()){
 		dunlock();
@@ -1069,9 +1105,9 @@ drawclose(Chan *c)
 			free(r);
 		}
 		/* free names */
-		for(i=0; i<sdraw.nname; )
-			if(sdraw.name[i].client == cl)
-				drawdelname(sdraw.name+i);
+		for(i=0; i<DS->sdraw.nname; )
+			if(DS->sdraw.name[i].client == cl)
+				drawdelname(DS->sdraw.name+i);
 			else
 				i++;
 		while(cl->cscreen)
@@ -1085,9 +1121,10 @@ drawclose(Chan *c)
 			}
 			dp++;
 		}
-		sdraw.client[cl->slot] = 0;
+		DS->sdraw.client[cl->slot] = 0;
 		drawflush();	/* to erase visible, now dead windows */
 		free(cl);
+		termclose(curterm);
 	}
 	dunlock();
 	poperror();
@@ -1098,7 +1135,8 @@ drawread(Chan *c, void *a, long n, vlong off)
 {
 	int index, m;
 	ulong red, green, blue;
-	Client *cl;
+
+	useterm(c);	Client *cl;
 	uchar *p;
 	Refresh *r;
 	DImage *di;
@@ -1109,7 +1147,7 @@ drawread(Chan *c, void *a, long n, vlong off)
 	if(c->qid.type & QTDIR)
 		return devdirread(c, a, n, 0, 0, drawgen);
 	if(QID(c->qid) == Qwinname)
-		return readstr(off, a, n, screenname);
+		return readstr(off, a, n, DS->screenname);
 
 	cl = drawclient(c);
 	dlock();
@@ -1124,7 +1162,7 @@ drawread(Chan *c, void *a, long n, vlong off)
 		if(cl->infoid < 0)
 			error(Enodrawimage);
 		if(cl->infoid == 0){
-			i = screenimage;
+			i = DS->screenimage;
 			if(i == nil)
 				error(Enodrawimage);
 		}else{
@@ -1215,8 +1253,8 @@ drawwakeall(void)
 	Client *cl;
 	int i;
 
-	for(i=0; i<sdraw.nclient; i++){
-		cl = sdraw.client[i];
+	for(i=0; i<DS->sdraw.nclient; i++){
+		cl = DS->sdraw.client[i];
 		if(cl && (cl->refreshme || cl->refresh))
 			wakeup(&cl->refrend);
 	}
@@ -1228,6 +1266,8 @@ drawwrite(Chan *c, void *a, long n, vlong)
 	char buf[128], *fields[4], *q;
 	Client *cl;
 	int i, m, red, green, blue, x;
+
+	useterm(c);
 
 	if(c->qid.type & QTDIR)
 		error(Eisdir);
@@ -1823,7 +1863,7 @@ drawmesg(Client *client, void *av, int n)
 				nexterror();
 			}
 			doflush = 0;
-			if(dstid==0 || (screenimage && dst->layer && dst->layer->screen->image->data == screenimage->data))
+			if(dstid==0 || (DS->screenimage && dst->layer && dst->layer->screen->image->data == DS->screenimage->data))
 				doflush = 1;	/* simplify test in loop */
 			ox = oy = 0;
 			esize = 0;
@@ -2000,7 +2040,7 @@ drawmesg(Client *client, void *av, int n)
 				memltofrontn(lp, nw);
 			else
 				memltorearn(lp, nw);
-			if(screenimage && lp[0]->layer->screen->image->data == screenimage->data)
+			if(DS->screenimage && lp[0]->layer->screen->image->data == DS->screenimage->data)
 				for(j=0; j<nw; j++)
 					addflush(lp[j]->layer->screenr);
 			ll = drawlookup(client, dstid, 1);

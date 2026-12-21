@@ -67,6 +67,19 @@ procdel(Conn *c)
 	unlock(&tablk);
 }
 
+/* Post a note to each process that uses window t. */
+void
+postterm(struct Term *t, char *msg)
+{
+	Conn *pc;
+
+	lock(&tablk);
+	for(pc = tab; pc != nil; pc = pc->tabnext)
+		if(pc->proc->pgrp != nil && pc->proc->pgrp->term == t)
+			postnote(pc->proc, 0, msg, NUser);
+	unlock(&tablk);
+}
+
 /* Under tablk. */
 static Conn*
 findpid(ulong pid)
