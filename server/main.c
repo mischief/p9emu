@@ -225,7 +225,6 @@ main(int argc, char **argv)
 	procinit0();
 	printinit();
 	/* Pipes as large as 9front's, which does not count CPUs for this. */
-	conf.pipeqsize = 256*1024;
 	chandevreset();
 	chandevinit();
 	quotefmtinstall();
