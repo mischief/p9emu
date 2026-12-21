@@ -13,7 +13,10 @@ cc = meson.get_compiler('c')
 
 # Linux only: syscall user dispatch, ucontext registers, MAP_FIXED_NOREPLACE.
 add_project_arguments('-D_GNU_SOURCE', language: 'c')
+# Frame pointers, also in leaf functions, so perf --call-graph fp works.
 add_project_arguments('-fno-omit-frame-pointer', language: 'c')
+add_project_arguments(meson.get_compiler('c').get_supported_arguments(
+  '-mno-omit-leaf-frame-pointer'), language: 'c')
 
 # Hardening: warnings (from openbsd-gitea-runner)
 hardening_args = [
