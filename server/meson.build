@@ -10,7 +10,7 @@ srv_opts = ['c_std=gnu11', 'warning_level=1', 'werror=true']
 # The kernel: copies of drawterm and 9front files, with drawterm's flags.
 dt_kern = static_library('dtkern', dt_kern_src,
   'alloc.c', 'allocb.c', 'bootmnt.c', 'cache.c', 'chan.c', 'data.c', 'dev.c', 'devcons.c',
-  'devdraw.c', 'devdup.c', 'devenv.c', 'devfs.c', 'devip.c', 'devip-posix.c',
+  'devdraw.c', 'memwarp.c', 'memlwarp.c', 'devdup.c', 'devenv.c', 'devfs.c', 'devip.c', 'devip-posix.c',
   'devkbd.c', 'devlfd.c', 'devmnt.c', 'devmouse.c', 'devpipe.c', 'devroot.c',
   'devsrv.c', 'devtls.c', 'error.c', 'exportfs.c', 'exportq.c', 'parse.c',
   'pgrp.c', 'posix.c', 'procinit.c', 'qio.c', 'qlock.c',
