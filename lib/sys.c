@@ -365,6 +365,10 @@ sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 	if (k == 0) {
 		(void)close(p->srv_fd);
 		p->srv_fd = cfd;
+		/* A daemon must not keep the host stderr open. */
+		if (p->diag_fd >= 0)
+			(void)close(p->diag_fd);
+		p->diag_fd = -1;
 		p->pid = (uint32_t)r;
 		p->nnote = 0;
 		p->notified = 0;

@@ -75,3 +75,13 @@ estrdup(char *s)
 		panic("out of memory");
 	return t;
 }
+
+/* The absolute path of a host file, or the path if it does not exist. */
+char*
+hostabs(char *path)
+{
+	char *r;
+
+	r = realpath(path, nil);
+	return r != nil ? r : estrdup(path);
+}

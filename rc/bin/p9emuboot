@@ -1,0 +1,12 @@
+#!/bin/rc
+# The end of 9front's bootrc: start factotum, then run init with
+# termrc (service=terminal) or cpurc (service=cpu).
+rfork e
+if(! test -e /srv/factotum)
+	auth/factotum -n -sfactotum
+if(~ $#init 0){
+	init=(/$cputype/init -t)
+	if(~ $service cpu)
+		init=(/$cputype/init -c)
+}
+exec $init $*

@@ -134,7 +134,9 @@ p9emu_note_drain(struct p9emu_proc *p)
 		    recv(p->note_fd, buf, sizeof(buf) - 1, MSG_DONTWAIT);
 		if (n < 0 && errno == EINTR)
 			continue;
-		if (n <= 0)
+		if (n == 0)
+			p9emu_lost(p);
+		if (n < 0)
 			return;
 		buf[n] = '\0';
 		if (buf[0] == P9EMU_WIRE_NOTEKILL)
@@ -373,7 +375,10 @@ on_fault(int sig, siginfo_t *si, void *ctx)
 	msg[n] = '\0';
 	if (p->notify == 0 || p->notified) {
 		add_pc(msg, (uint64_t)uc->uc_mcontext.gregs[REG_RIP]);
-		p9emu_dprintf(STDERR_FILENO, "%u: suicide: %s\n", p->pid, msg);
+		char buf[P9_ERRMAX + 32];
+		(void)snprintf(buf, sizeof(buf), "%u: suicide: %s\n", p->pid,
+		               msg);
+		p9emu_pprint(p, buf);
 		p9emu_exits(p, msg);
 	}
 	p->nnote = 0;

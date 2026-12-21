@@ -33,7 +33,13 @@ static struct p9emu_proc *cur;
 static _Noreturn void
 die(const char *msg)
 {
-	p9emu_dprintf(STDERR_FILENO, "p9emu: %s\n", msg);
+	char buf[256];
+
+	(void)snprintf(buf, sizeof(buf), "p9emu: %s\n", msg);
+	if (cur != NULL)
+		p9emu_pprint(cur, buf);
+	else
+		p9emu_dprintf(STDERR_FILENO, "%s", buf);
 	_exit(127);
 }
 

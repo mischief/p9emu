@@ -10,6 +10,7 @@
 
 #include "include/useful.h"
 #include "lib/p9emu.h"
+#include "lib/p9sys.h"
 #include "lib/sock.h"
 #include "lib/wire.h"
 #include "banned.h"
@@ -44,6 +45,36 @@ p9emu_remote_connect(struct p9emu_proc *p, const char *path)
 	p->srv_fd = fd;
 	p->pid = (uint32_t)rp.ret;
 	return 0;
+}
+
+/* Without the server, the process cannot continue: its kernel is gone. */
+_Noreturn void
+p9emu_lost(struct p9emu_proc *p)
+{
+	static const char msg[] = "p9emu: lost the server\n";
+
+	if (p->diag_fd >= 0)
+		(void)p9emu_fd_write_all(p->diag_fd, msg, sizeof(msg) - 1);
+	_exit(1);
+}
+
+/*
+ * A message from p9emu goes to the process's fd 2, as 9front's pprint.
+ * If the server cannot take it, it goes to the host stderr of the first
+ * process.
+ */
+void
+p9emu_pprint(struct p9emu_proc *p, const char *s)
+{
+	const size_t n = strlen(s);
+	const uint64_t w[P9EMU_WIRE_NARG] = {2, UINT64_MAX};
+
+	if (p->srv_fd >= 0 && !p->in_call &&
+	    p9emu_remote_call(p, P9_SYS_PWRITE, w, s, n, NULL, 0, NULL, 0,
+	                      NULL) >= 0)
+		return;
+	if (p->diag_fd >= 0)
+		(void)p9emu_fd_write_all(p->diag_fd, s, n);
 }
 
 int64_t
@@ -106,10 +137,8 @@ p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 		p9emu_note_drain(p);
 	const struct p9emu_wire_rep *rp = (const struct p9emu_wire_rep *)p->msg;
 	if (r < 0 || n < (ssize_t)sizeof(*rp) ||
-	    rp->len != (size_t)n - sizeof(*rp)) {
-		(void)strlcpy(p->err, "p9emu: lost the server", sizeof(p->err));
-		return -1;
-	}
+	    rp->len != (size_t)n - sizeof(*rp))
+		p9emu_lost(p);
 	if (rp->ret < 0) {
 		memcpy(p->err, rp->err, sizeof(p->err));
 		p->err[sizeof(p->err) - 1] = '\0';

@@ -185,7 +185,8 @@ postnote(Proc *p, int dolock, char *msg, int flag)
 
 	USED(dolock);
 	c = p->arg;
-	if(c == nil || p->kp)
+	/* The client reads an empty message as hangup, so drop it. */
+	if(c == nil || p->kp || msg == nil || msg[0] == 0)
 		return 0;
 	/* NExit: the client ends at once, without the notify handler. */
 	if(flag == NExit)

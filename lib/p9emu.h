@@ -58,6 +58,7 @@ struct p9emu_proc {
 	int srv_fd;   /* connection to the server */
 	uint8_t *msg; /* P9EMU_WIRE_MSGMAX bytes for requests and replies */
 	int trace_fd; /* -1: no syscall trace */
+	int diag_fd;  /* host stderr of the first process, or -1 */
 
 	/* Notes. The signal handlers change these. */
 	int note_fd;          /* note socket to the server */
@@ -102,6 +103,8 @@ int64_t p9emu_syscall(struct p9emu_proc *p, uint64_t nr, const uint64_t *arg);
 
 /* remote.c */
 int p9emu_remote_connect(struct p9emu_proc *p, const char *path);
+void p9emu_pprint(struct p9emu_proc *p, const char *s);
+_Noreturn void p9emu_lost(struct p9emu_proc *p);
 int64_t p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr,
                              const uint64_t *a, const void *d1, size_t n1,
                              const void *d2, size_t n2, void *out,

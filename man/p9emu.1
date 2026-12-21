@@ -51,10 +51,17 @@ cannot run it.
 needs Linux 6.17 or later for
 .Dv PR_SYS_DISPATCH_INCLUSIVE_ON .
 .Pp
-A daemon that the program starts keeps the host standard output and
-standard error of
+The host standard input, output and error of
 .Nm
-open, so a shell pipe that reads them does not see end of file.
+become fds 0, 1 and 2 of the Plan 9 process.
+.Nm
+then puts
+.Pa /dev/null
+in their place, so a host pipe closes when the last Plan 9 fd that
+refers to it closes.
+Messages from
+.Nm
+go to fd 2 of the Plan 9 process.
 .Pp
 SIGINT posts the note
 .Ql interrupt

@@ -7,6 +7,7 @@
 char *getuser(void);
 vlong hostnsec(void);
 char *estrdup(char *s);
+char *hostabs(char *path);
 
 typedef struct Conn Conn;
 typedef struct Wq Wq;

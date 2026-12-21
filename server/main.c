@@ -14,7 +14,7 @@ char *argv0;
 static void
 usage(void)
 {
-	fprint(2, "usage: p9emu-server [-A] [-r root] -s socket\n");
+	fprint(2, "usage: p9emu-server [-A] [-l lib] [-r root] -s socket\n");
 	exit(2);
 }
 
@@ -113,7 +113,7 @@ postboot(char *root)
 }
 
 static void
-bootns(char *root)
+bootns(char *root, char *lib)
 {
 	char *r;
 
@@ -127,6 +127,11 @@ bootns(char *root)
 	mustbind("#p", "/proc", MREPL);
 	mustbind("/amd64/bin", "/bin", MREPL);
 	mustbind("/rc/bin", "/bin", MAFTER);
+	/* p9emu's own commands, such as p9emuboot. */
+	r = smprint("#U%s/bin", lib);
+	if(sysbind(r, "/bin", MAFTER) < 0)
+		print("p9emu-server: no %s/bin: %s\n", lib, up->syserrstr);
+	free(r);
 	mustbind("#U", "/root", MREPL);
 	mustbind("#I", "/net", MAFTER);
 	mustbind("#a", "/net", MAFTER);
@@ -159,15 +164,19 @@ setupsig(void)
 int
 main(int argc, char **argv)
 {
-	char *root, *sock;
+	char *lib, *root, *sock;
 	int ch, lfd;
 
+	lib = P9EMU_LIB;
 	root = nil;
 	sock = nil;
-	while((ch = getopt(argc, argv, "Ar:s:")) != -1){
+	while((ch = getopt(argc, argv, "Al:r:s:")) != -1){
 		switch(ch){
 		case 'A':
 			netany = 1;
+			break;
+		case 'l':
+			lib = optarg;
 			break;
 		case 'r':
 			root = optarg;
@@ -183,6 +192,8 @@ main(int argc, char **argv)
 		usage();
 	if(root == nil)
 		root = smprint("%s/.local/share/p9emu/root", getenv("HOME"));
+	root = hostabs(root);
+	lib = hostabs(lib);
 
 	eve = getuser();
 	osinit();
@@ -193,7 +204,7 @@ main(int argc, char **argv)
 	quotefmtinstall();
 	bootproc = up;
 	setupsig();
-	bootns(root);
+	bootns(root, lib);
 	postboot(root);
 	lfd = p9emu_sock_listen(sock);
 	if(lfd < 0)

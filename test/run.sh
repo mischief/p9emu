@@ -6,7 +6,7 @@ case_=$1 emu=$2 srv=$3 root=${4:-${P9EMU_ROOT:-}}
 bin=$root/amd64/bin
 tmp=$(mktemp -d) || exit 1
 sock=$tmp/sock
-"$srv" -r "$root" -s "$sock" 2> "$tmp/server.log" &
+"$srv" -l "$(dirname "$0")/../rc" -r "$root" -s "$sock" > "$tmp/server.log" 2>&1 &
 spid=$!
 trap 'kill $spid 2>/dev/null; rm -rf "$tmp"' EXIT
 
@@ -180,8 +180,21 @@ srv-boot)
 		echo -n bob >/dev/user >[2]/dev/null && echo bad; auth/none cat /dev/user') || exit 1
 	case $(echo $out) in "/n/amd64/bin/rc $USER none") ;; *) echo "$out"; exit 1 ;; esac
 	;;
+boot)
+	# p9emuboot starts factotum, then init runs cpurc and reads commands.
+	printf '%s\n' 'ls /mnt/factotum/ctl; cat /dev/user; echo' 'slay init | rc' |
+		run "$bin/rc" -c 'service=cpu p9emuboot' > "$tmp/out" 2>&1
+	out=$(grep -v "^$\|^init: starting\|dns resolver\|started on tcp" "$tmp/out")
+	[ "$(echo $out)" = "/mnt/factotum/ctl $USER" ] || { echo "$out"; exit 1; }
+	;;
+daemon-pipe)
+	# A daemon with its output redirected does not keep the host pipe open.
+	# If it does, the test hangs until its timeout.
+	out=$(run "$bin/rc" -c 'mntgen -s slashmnt /mnt >/dev/null >[2=1]; echo ok')
+	[ "$out" = ok ] || { echo "[$out]"; exit 1; }
+	;;
 plumb)
-	# Daemons keep the host stdout open: write to a file, not a pipe.
+	# The daemons keep the Plan 9 stdout, as on 9front: write to a file.
 	run "$bin/rc" -c 'mntgen -s slashmnt /mnt; echo include basic > /env/rules; plumber -p /env/rules
 		cat /mnt/plumb/edit > /env/got & sleep 0.5; plumb /lib/namespace; sleep 0.5; cat /env/got' > "$tmp/out" 2>&1 || exit 1
 	out=$(cat "$tmp/out")

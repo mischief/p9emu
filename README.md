@@ -32,14 +32,15 @@ message names the process, as in 9front.
 
 The server has these devices: `#U` (host files), `#c`, `#e`, `#|`,
 `#I` (host sockets), `#a` (TLS), `#M`, `#L` (host fds), `#s` (`/srv`),
-`#d` (`/fd`), and `#p` (`/proc`). `#s` and `#d` come from 9front. `#p`
+`#d` (`/fd`), `#p` (`/proc`), and an empty `#S`. `#s` and `#d` come from 9front. `#p`
 has `args`, `ctl` (`kill`), `fd`, `note`, `notepg`, `noteid`, `ns` and
 `status`, so `ps`, `kill`, `slay` and `ns` work.
 
 The server posts the root tree as `/srv/boot`, a 9P server, so
 `auth/newns` builds the namespace from 9front's `/lib/namespace`.
-9front's `init -c` runs `cpurc`, which starts `mntgen`, `cs`, `dns`
-and `listen`. Under `rc`, `webfs` and `hget` fetch http and https URLs,
+`p9emuboot` does the last part of 9front's bootrc: it starts factotum,
+then runs `init`, which runs `cpurc` or `termrc`. `cpurc` starts
+`mntgen`, `cs`, `dns` and `listen`. Under `rc`, `webfs` and `hget` fetch http and https URLs,
 and the `plumber` works. An announce on all addresses listens on
 loopback only, unless the server runs with `-A`.
 
@@ -50,13 +51,14 @@ and `semrelease` use Linux futexes.
 This is a prototype.
 
 ```sh
-p9emu-server [-A] [-r root] -s socket &
+p9emu-server [-A] [-l lib] [-r root] -s socket &
 p9emu [-t] [-s socket] binary [arg ...]
 ```
 
 `root` is a host directory with a 9front tree (default
 `~/.local/share/p9emu/root`); the server binds it on `/`, and the host
-root on `/root`. `-t` writes each syscall and its result to standard
+root on `/root`. `lib/bin`, with `p9emuboot`, goes after `/bin` (default
+`lib` is the installed `share/p9emu`; in the source tree, use `rc`). `-t` writes each syscall and its result to standard
 error. The binary is still a host path.
 
 ## Build
@@ -70,7 +72,7 @@ meson test -C build
 To boot 9front's `cpurc` and get an `rc` prompt:
 
 ```sh
-p9emu $root/amd64/init -c
+p9emu $root/amd64/bin/rc -c 'service=cpu p9emuboot'
 ```
 
 The `run-*` tests need a 9front root in `p9root`, and skip without one.
