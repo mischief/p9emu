@@ -121,8 +121,11 @@ resize(Term *t, int w, int h)
 		qunlock(&drawlock);
 		return;
 	}
-	deletescreenimage();
-	resetscreenimage();
+	/* A window opened by #m or #b alone has no draw state yet. */
+	if(t->draw != nil){
+		deletescreenimage();
+		resetscreenimage();
+	}
 	qunlock(&drawlock);
 	lock(&t->lk);
 	t->dirty = t->gscreen->r;
