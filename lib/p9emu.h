@@ -149,5 +149,6 @@ void p9emu_title_set(char *const *argv);
 int64_t p9emu_exec_commit(struct p9emu_proc *p, const char *name,
                           char *const *argv);
 int64_t p9emu_exec(struct p9emu_proc *p, const char *name, char *const *argv);
+int p9emu_exec_open(struct p9emu_proc *p, const char *name);
 
 #endif /* P9EMU_P9EMU_H */

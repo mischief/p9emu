@@ -86,6 +86,13 @@ draw-term)
 	c=$(run "$bin/rc" -c "bind -a '#i' /dev; x=\`{cat /dev/draw/new}; cat /dev/draw/new" | awk '{print $1}') || exit 1
 	[ "$a $b $c" = "1 1 2" ] || { echo "$a $b $c"; exit 1; }
 	;;
+bin-name)
+	# A program name without a slash is in /bin of the namespace.
+	out=$(run rc -c 'echo ok') || exit 1
+	[ "$out" = ok ] || exit 1
+	run nosuchprogram 2>/dev/null && exit 1
+	run /bin/echo ok2 | grep -q ok2
+	;;
 root-mtpt)
 	# An empty mount point of #/ reads as an empty directory.
 	out=$(run "$bin/rc" -c 'ls /net.alt; echo status $status') || exit 1
@@ -227,7 +234,7 @@ srv-boot)
 boot)
 	# p9emuboot starts factotum, then init runs cpurc and reads commands.
 	printf '%s\n' 'ls /mnt/factotum/ctl; cat /dev/user; echo' 'slay init | rc' |
-		run "$bin/rc" -c 'service=cpu p9emuboot' > "$tmp/out" 2>&1
+		"$emu" -s "$sock" -b cpu > "$tmp/out" 2>&1
 	out=$(grep -v "^$\|^init: starting\|dns resolver\|started on tcp" "$tmp/out")
 	[ "$(echo $out)" = "/mnt/factotum/ctl $USER" ] || { echo "$out"; exit 1; }
 	;;

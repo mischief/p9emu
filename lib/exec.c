@@ -36,8 +36,8 @@ fail(struct p9emu_proc *p, const char *msg)
 }
 
 /* Ask the server for the file. Returns a memfd, or -1 with p->err set. */
-static int
-exec_open(struct p9emu_proc *p, const char *name)
+int
+p9emu_exec_open(struct p9emu_proc *p, const char *name)
 {
 	const size_t n = strnlen(name, P9EMU_WIRE_MAXDATA);
 	int fd = -1;
@@ -237,7 +237,7 @@ p9emu_exec(struct p9emu_proc *p, const char *name, char *const *argv)
 		return fail(p, "bad arg in system call");
 
 	for (unsigned depth = 0;; depth++) {
-		fd = exec_open(p, name);
+		fd = p9emu_exec_open(p, name);
 		if (fd < 0)
 			return -1;
 		const ssize_t n =

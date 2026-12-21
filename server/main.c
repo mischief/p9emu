@@ -14,7 +14,7 @@ char *argv0;
 static void
 usage(void)
 {
-	fprint(2, "usage: p9emu-server [-A] [-l lib] [-r root] -s socket\n");
+	fprint(2, "usage: p9emu-server [-A] [-l lib] [-r root] [-s socket]\n");
 	exit(2);
 }
 
@@ -199,7 +199,7 @@ setupsig(void)
 int
 main(int argc, char **argv)
 {
-	char *lib, *root, *sock;
+	char *lib, *root, *sock, *xdg;
 	int ch, lfd;
 
 	lib = P9EMU_LIB;
@@ -223,8 +223,20 @@ main(int argc, char **argv)
 			usage();
 		}
 	}
-	if(sock == nil || optind != argc)
+	if(optind != argc)
 		usage();
+	/* The client's default: $P9EMU_SOCK, then $XDG_RUNTIME_DIR/p9emu.sock. */
+	if(sock == nil && (sock = getenv("P9EMU_SOCK")) != nil && sock[0] == 0)
+		sock = nil;
+	if(sock == nil){
+		if((xdg = getenv("XDG_RUNTIME_DIR")) == nil || xdg[0] == 0){
+			fprint(2, "p9emu-server: no socket: use -s, or set P9EMU_SOCK or XDG_RUNTIME_DIR\n");
+			exit(1);
+		}
+		sock = smprint("%s/p9emu.sock", xdg);
+	}
+	if(root == nil && (xdg = getenv("XDG_DATA_HOME")) != nil && xdg[0] == '/')
+		root = smprint("%s/p9emu/root", xdg);
 	if(root == nil)
 		root = smprint("%s/.local/share/p9emu/root", getenv("HOME"));
 	root = hostabs(root);

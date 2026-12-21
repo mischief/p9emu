@@ -54,15 +54,21 @@ and `semrelease` use Linux futexes.
 This is a prototype.
 
 ```sh
-p9emu-server [-A] [-l lib] [-r root] -s socket &
-p9emu [-t] [-s socket] binary [arg ...]
+p9emu-server [-A] [-l lib] [-r root] [-s socket] &
+p9emu [-t] [-s socket] program [arg ...]
+p9emu [-t] [-s socket] -b terminal|cpu [arg ...]
 ```
 
 `root` is a host directory with a 9front tree (default
-`~/.local/share/p9emu/root`); the server binds it on `/`, and the host
-root on `/root`. `lib/bin`, with `p9emuboot`, goes after `/bin` (default
-`lib` is the installed `share/p9emu`; in the source tree, use `rc`). `-t` writes each syscall and its result to standard
-error. The binary is still a host path.
+`$XDG_DATA_HOME/p9emu/root`, or `~/.local/share/p9emu/root`); the server
+binds it on `/`, and the host root on `/root`. `lib/bin`, with
+`p9emuboot`, goes after `/bin` (default `lib` is the installed
+`share/p9emu`; in the source tree, use `rc`). The socket is
+`$P9EMU_SOCK`, or `$XDG_RUNTIME_DIR/p9emu.sock`.
+
+`program` is a path in the server's namespace: a name without a slash
+is in `/bin`, as `p9emu rc`. A host path works too. `-t` writes each
+syscall and its result to standard error.
 
 ## Build
 
@@ -72,15 +78,18 @@ meson compile -C build
 meson test -C build
 ```
 
-To boot 9front's `cpurc` and get an `rc` prompt, or a terminal with rio:
+To boot 9front's `cpurc` and get an `rc` prompt, or `termrc` and a
+terminal with rio, as 9front's `service` does:
 
 ```sh
-p9emu $root/amd64/bin/rc -c 'service=cpu p9emuboot'
-p9emu $root/amd64/bin/rc -c p9emuboot
+p9emu -b cpu
+p9emu -b terminal
 ```
 
-The window opens on the first attach of `#i`; until then the server
-needs no display. Set `SDL_VIDEODRIVER` to choose the SDL driver, such
+A namespace gets its own window when it first attaches `#i`, `#m` or
+`#b`; its children share it. So `p9emu -b terminal` and a second
+`p9emu -b terminal` open two windows, and programs in rio draw in rio.
+Until then the server needs no display. Set `SDL_VIDEODRIVER` to choose the SDL driver, such
 as `dummy` for no window.
 
 The `run-*` tests need a 9front root in `p9root`, and skip without one.

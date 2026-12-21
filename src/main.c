@@ -22,8 +22,10 @@
 static _Noreturn void
 usage(void)
 {
-	p9emu_dprintf(STDERR_FILENO,
-	              "usage: p9emu [-t] [-s socket] binary [arg ...]\n");
+	p9emu_dprintf(
+	    STDERR_FILENO,
+	    "usage: p9emu [-t] [-s socket] program [arg ...]\n"
+	    "       p9emu [-t] [-s socket] -b terminal|cpu [arg ...]\n");
 	exit(2);
 }
 
@@ -95,25 +97,56 @@ detach_stdio(struct p9emu_proc *p)
 }
 
 static void
-init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
-          const char *sock, char *const *argv)
+connect_proc(struct p9emu_proc *p, const char *sock)
 {
 	memset(p, 0, sizeof(*p));
-	p->brk = l->ebss;
-	p->bss = l->ebss;
-	p->text_end = l->text_end;
 	p->srv_fd = -1;
 	p->trace_fd = -1;
 	p->diag_fd = -1;
 	p->note_fd = -1;
 	p->mem_fd = -1;
-	p->data = l->adata;
 	int r = p9emu_remote_connect(p, sock);
 	if (r < 0)
 		fail(r, sock);
 	r = p9emu_note_register(p);
 	if (r < 0)
 		fail(r, "note socket");
+}
+
+/*
+ * The binary, from the namespace as exec finds it: a name without a slash
+ * is in /bin. A host path works too, if the namespace has no such file.
+ */
+static int
+open_binary(struct p9emu_proc *p, const char *name)
+{
+	char path[256];
+
+	if (strchr(name, '/') == NULL) {
+		if ((size_t)snprintf(path, sizeof(path), "/bin/%s", name) >=
+		    sizeof(path))
+			errx(1, "%s: name too long", name);
+	} else if (strlen(name) < sizeof(path))
+		memcpy(path, name, strlen(name) + 1);
+	else
+		errx(1, "%s: name too long", name);
+	int fd = p9emu_exec_open(p, path);
+	if (fd >= 0)
+		return fd;
+	fd = open(name, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		errx(1, "%s: %s", path, p->err);
+	return fd;
+}
+
+static void
+init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
+          char *const *argv)
+{
+	p->brk = l->ebss;
+	p->bss = l->ebss;
+	p->text_end = l->text_end;
+	p->data = l->adata;
 	/* The server names the process after the binary. */
 	if (p9emu_exec_commit(p, argv[0], argv) < 0)
 		errx(1, "%s", p->err);
@@ -125,6 +158,23 @@ init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
 	detach_stdio(p);
 }
 
+/* As 9front's bootrc: set $service, then run termrc or cpurc with init. */
+static char **
+boot_argv(const char *service, int argc, char **argv)
+{
+	char **v = calloc((size_t)argc + 5, sizeof(*v));
+
+	if (v == NULL)
+		err(1, "calloc");
+	v[0] = "rc";
+	v[1] = "-c";
+	v[2] = "service=$1; shift; exec p9emuboot $*";
+	v[3] = (char *)service;
+	for (int i = 0; i < argc; i++)
+		v[4 + i] = argv[i];
+	return v;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -132,11 +182,15 @@ main(int argc, char *argv[])
 	struct p9emu_layout l;
 	bool trace = false;
 	const char *sock_arg = NULL;
+	const char *service = NULL;
 	int ch;
 	int r;
 
-	while ((ch = getopt(argc, argv, "+s:t")) != -1) {
+	while ((ch = getopt(argc, argv, "+b:s:t")) != -1) {
 		switch (ch) {
+		case 'b':
+			service = optarg;
+			break;
 		case 's':
 			sock_arg = optarg;
 			break;
@@ -149,6 +203,13 @@ main(int argc, char *argv[])
 	}
 	argc -= optind;
 	argv += optind;
+	if (service != NULL) {
+		if (strcmp(service, "terminal") != 0 &&
+		    strcmp(service, "cpu") != 0)
+			usage();
+		argv = boot_argv(service, argc, argv);
+		argc += 4;
+	}
 	if (argc < 1)
 		usage();
 
@@ -156,18 +217,16 @@ main(int argc, char *argv[])
 	 * waits. */
 	(void)signal(SIGCHLD, SIG_IGN);
 
-	const int fd = open(argv[0], O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		err(1, "%s", argv[0]);
-	load_fd(fd, argv[0], &l);
 	char *sock = sock_path(sock_arg);
 	if (sock == NULL)
 		err(1, "strdup");
+	connect_proc(&proc, sock);
+	free(sock);
+	load_fd(open_binary(&proc, argv[0]), argv[0], &l);
 	/* argv[0] is the last path element, as rc gives it. */
 	const char *slash = strrchr(argv[0], '/');
 	argv[0] = slash != NULL ? (char *)slash + 1 : argv[0];
-	init_proc(&proc, &l, trace, sock, argv);
-	free(sock);
+	init_proc(&proc, &l, trace, argv);
 
 	uint8_t *stk;
 	uint64_t sp;
