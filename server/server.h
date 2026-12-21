@@ -10,13 +10,6 @@ char *estrdup(char *s);
 char *hostabs(char *path);
 
 typedef struct Conn Conn;
-typedef struct Wq Wq;
-
-/* A wait message for a parent. */
-struct Wq {
-	Wq *next;
-	char *msg;
-};
 
 /* A client connection: one Plan 9 process. Its Proc.arg points here. */
 struct Conn {
@@ -41,21 +34,7 @@ struct Conn {
 	uchar *in;
 	uchar *out;
 	Proc *proc;
-	vlong start;	/* nsec at fork, for the wait message */
 	char *exitmsg;	/* from exits; nil if the client did not call it */
-	ulong utime;	/* ms of CPU time from exits */
-	ulong stime;
-
-	/* Under waitlk. */
-	Conn *parent;	/* nil: nobody waits for this process */
-	Conn *child;	/* children that will send a wait message */
-	Conn *sib;	/* next child of the same parent */
-	int nchild;
-	Wq *wq;
-	ulong cutime;	/* ms of CPU and real time of the children that exited */
-	ulong cstime;
-	ulong creal;
-	Rendez waitr;
 };
 
 /* bootmnt.c */
@@ -65,6 +44,9 @@ char *bootspec(Mount *m);
 
 /* RFNOMNT leaves these devices, as in 9front's sysrfork. */
 #define nomntdevs "|decp"
+
+/* proc.c */
+ulong msnow(void);
 
 /* conn.c */
 extern Proc *bootproc;

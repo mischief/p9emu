@@ -15,8 +15,15 @@ enum {
 	Execio = 8192,
 };
 
-/* Guards the parent, child and wait fields of every Conn. */
+/* Guards the parent, child and wait fields of every Proc. */
 static Lock waitlk;
+
+/* Milliseconds, for Proc.time[]. */
+ulong
+msnow(void)
+{
+	return hostnsec() / 1000000;
+}
 
 static void
 setgroups(Conn *nc, Proc *p, ulong flag)
@@ -107,13 +114,14 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 	p->noteid = flag & P9_RFNOTEG ? p->pid : up->noteid;
 	if(up->args != nil)
 		p->args = strdup(up->args);
-	nc->start = hostnsec();
+	p->time[TReal] = msnow();
+	p->parentpid = up->pid;
 	lock(&waitlk);
 	if((flag & P9_RFNOWAIT) == 0){
-		nc->parent = c;
-		nc->sib = c->child;
-		c->child = nc;
-		c->nchild++;
+		p->parent = up;
+		p->sib = up->child;
+		up->child = p;
+		up->nchild++;
 	}
 	unlock(&waitlk);
 	procadd(nc);
@@ -202,8 +210,8 @@ execcommit(Conn *c, char *name, char *args, char *e)
 void
 setexits(Conn *c, char *msg, ulong utime, ulong stime)
 {
-	c->utime = utime;
-	c->stime = stime;
+	c->proc->time[TUser] = utime;
+	c->proc->time[TSys] = stime;
 	free(c->exitmsg);
 	c->exitmsg = strdup(msg);
 }
@@ -211,17 +219,18 @@ setexits(Conn *c, char *msg, ulong utime, ulong stime)
 static int
 haswait(void *v)
 {
-	return ((Conn*)v)->wq != nil;
+	return ((Proc*)v)->waitq != nil;
 }
 
 vlong
 await(Conn *c, char *buf, long n)
 {
-	Wq *w;
+	Waitq *w;
 	long len;
 
+	USED(c);
 	lock(&waitlk);
-	if(c->wq == nil && c->nchild == 0){
+	if(up->waitq == nil && up->nchild == 0){
 		unlock(&waitlk);
 		kstrcpy(up->syserrstr, Enochild, ERRMAX);
 		return -1;
@@ -229,12 +238,12 @@ await(Conn *c, char *buf, long n)
 	unlock(&waitlk);
 	if(waserror())
 		return syserr();
-	sleep(&c->waitr, haswait, c);
+	sleep(&up->waitr, haswait, up);
 	poperror();
 
 	lock(&waitlk);
-	w = c->wq;
-	c->wq = w->next;
+	w = up->waitq;
+	up->waitq = w->next;
 	unlock(&waitlk);
 	len = strlen(w->msg);
 	if(len > n)
@@ -246,25 +255,25 @@ await(Conn *c, char *buf, long n)
 }
 
 static void
-queuewait(Conn *par, char *msg)
+queuewait(Proc *par, char *msg)
 {
-	Wq *w, **l;
+	Waitq *w, **l;
 
 	w = mallocz(sizeof *w, 1);
 	w->msg = msg;
-	for(l = &par->wq; *l != nil; l = &(*l)->next)
+	for(l = &par->waitq; *l != nil; l = &(*l)->next)
 		;
 	*l = w;
 }
 
 static void
-unlinkchild(Conn *par, Conn *c)
+unlinkchild(Proc *par, Proc *p)
 {
-	Conn **l;
+	Proc **l;
 
 	for(l = &par->child; *l != nil; l = &(*l)->sib)
-		if(*l == c){
-			*l = c->sib;
+		if(*l == p){
+			*l = p->sib;
 			break;
 		}
 }
@@ -273,14 +282,12 @@ unlinkchild(Conn *par, Conn *c)
 void
 connexit(Conn *c)
 {
-	Conn *ch;
-	Wq *w;
-	Proc *p;
+	Proc *p, *ch, *par;
+	Waitq *w;
 	char *msg, *st;
-	ulong ms, ut, syst;
+	ulong t[3];
 
 	p = c->proc;
-	ms = (hostnsec() - c->start) / 1000000;
 	/* As in 9front's pexit: a status names the process. */
 	st = nil;
 	if(c->exitmsg == nil || c->exitmsg[0] != 0)
@@ -289,31 +296,33 @@ connexit(Conn *c)
 
 	/* As in 9front, the times include the children that exited. */
 	lock(&waitlk);
-	ut = c->utime + c->cutime;
-	syst = c->stime + c->cstime;
+	t[TUser] = p->time[TUser] + p->time[TCUser];
+	t[TSys] = p->time[TSys] + p->time[TCSys];
+	t[TReal] = msnow() - p->time[TReal];
 	unlock(&waitlk);
-	msg = smprint("%d %lud %lud %lud %q", p->pid, ut, syst, ms, st != nil ? st : "");
+	msg = smprint("%d %lud %lud %lud %q", p->pid, t[TUser], t[TSys], t[TReal],
+		st != nil ? st : "");
 	free(st);
 
 	lock(&waitlk);
-	for(ch = c->child; ch != nil; ch = ch->sib)
+	for(ch = p->child; ch != nil; ch = ch->sib)
 		ch->parent = nil;
-	c->child = nil;
-	if(c->parent != nil){
-		unlinkchild(c->parent, c);
-		queuewait(c->parent, msg);
-		c->parent->cutime += ut;
-		c->parent->cstime += syst;
-		c->parent->creal += ms;
-		c->parent->nchild--;
-		wakeup(&c->parent->waitr);
+	p->child = nil;
+	if((par = p->parent) != nil){
+		unlinkchild(par, p);
+		queuewait(par, msg);
+		par->time[TCUser] += t[TUser];
+		par->time[TCSys] += t[TSys];
+		par->time[TCReal] += t[TReal];
+		par->nchild--;
+		wakeup(&par->waitr);
 		msg = nil;
 	}
 	unlock(&waitlk);
 	free(msg);
 
-	while((w = c->wq) != nil){
-		c->wq = w->next;
+	while((w = p->waitq) != nil){
+		p->waitq = w->next;
 		free(w->msg);
 		free(w);
 	}

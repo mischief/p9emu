@@ -380,8 +380,23 @@ enum
 	QueueingW,
 };
 
+/* A wait message for a parent: the text of a Waitmsg. */
+struct Waitq
+{
+	char	*msg;
+	Waitq	*next;
+};
+
 enum
 {
+	/* Proc.time[], in milliseconds */
+	TUser = 0,
+	TSys,
+	TReal,
+	TCUser,
+	TCSys,
+	TCReal,
+
 	Proc_exitme = 1,
 	RFNAMEG = 1<<0,		/* pgrpcpy: copy the mounts */
 };
@@ -403,6 +418,16 @@ struct Proc
 	Egrp	*egrp;		/* Environment group */
 	ulong	noteid;		/* Equivalent of note group */
 	char	*args;		/* quoted argv from exec */
+
+	/* Under the wait lock in proc.c. */
+	ulong	parentpid;
+	Proc	*parent;	/* nil: nobody waits for this process */
+	Proc	*child;		/* children that will send a wait message */
+	Proc	*sib;		/* next child of the same parent */
+	int	nchild;
+	Waitq	*waitq;
+	Rendez	waitr;
+	ulong	time[6];	/* TReal is the start time */
 
 	Lock	rlock;		/* sync sleep/wakeup with postnote */
 	Rendez	*r;		/* rendezvous point slept on */

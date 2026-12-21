@@ -669,7 +669,7 @@ consread(Chan *c, void *buf, long n, vlong off)
 		return readnum((ulong)offset, buf, n, up->pid, NUMSIZE);
 
 	case Qppid:
-		return readnum((ulong)offset, buf, n, 0, NUMSIZE);
+		return readnum((ulong)offset, buf, n, up->parentpid, NUMSIZE);
 
 	case Qsysname:
 		if(sysname == nil)

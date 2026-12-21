@@ -73,6 +73,12 @@ eqlock-note)
 	out=$(run "$bin/rc" -c '{sleep 3} | {{cat <[0=3] & c1=$apid; sleep 0.3; cat <[0=3] & c2=$apid; sleep 0.3; echo kill >/proc/$c2/note; sleep 0.3; ps | grep -c cat; echo kill >/proc/$c1/note} <[3=0]}') || exit 1
 	[ "$out" = 1 ] || { echo "$out"; exit 1; }
 	;;
+ppid)
+	# /dev/ppid and /proc/n/ppid name the parent.
+	out=$(run "$bin/rc" -c 'sleep 1 & a=`{cat /proc/$apid/ppid}; b=`{cat /dev/ppid}; echo $pid $a $b') || exit 1
+	set -- $out
+	[ "$1" = "$2" ] && [ "$1" = "$3" ] || { echo "$out"; exit 1; }
+	;;
 root-mtpt)
 	# An empty mount point of #/ reads as an empty directory.
 	out=$(run "$bin/rc" -c 'ls /net.alt; echo status $status') || exit 1

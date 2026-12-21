@@ -290,7 +290,7 @@ connproc(void *v)
 	if(c->proc == nil){
 		_setproc(bootproc);
 		c->proc = newbootchild(c);
-		c->start = hostnsec();
+		c->proc->time[TReal] = msnow();
 		c->proc->noteid = c->proc->pid;
 		_setproc(c->proc);
 		procadd(c);

@@ -21,6 +21,7 @@ enum {
 	Qnoteid,
 	Qnotepg,
 	Qns,
+	Qppid,
 	Qstatus,
 };
 
@@ -36,6 +37,7 @@ static Dirtab procdir[] = {
 	"noteid",	{Qnoteid},	0,	0664,
 	"notepg",	{Qnotepg},	0,	0000,
 	"ns",	{Qns},	0,	0444,
+	"ppid",	{Qppid},	0,	0444,
 	"status",	{Qstatus},	0,	0444,
 };
 
@@ -231,6 +233,7 @@ static long
 procread(Chan *c, void *va, long n, vlong off)
 {
 	Conn *pc;
+	Proc *p;
 	Pgrp *pg;
 	Fgrp *fg;
 	Chan *dot, *f;
@@ -258,11 +261,16 @@ procread(Chan *c, void *va, long n, vlong off)
 	case Qnoteid:
 		s = smprint("%lud", pc->proc->noteid);
 		break;
+	case Qppid:
+		s = smprint("%11lud ", pc->proc->parentpid);
+		break;
 	case Qstatus:
-		ms = (hostnsec() - pc->start) / 1000000;
+		p = pc->proc;
+		ms = msnow() - p->time[TReal];
 		s = smprint("%-27s %-27s %-11s %11lud %11lud %11lud %11lud %11lud %11lud %11lud %11lud %11lud\n",
-			pc->proc->text, pc->proc->user, pc->insyscall ? pc->psstate : "Running",
-			0UL, 0UL, ms, pc->cutime, pc->cstime, pc->creal, 0UL, 10UL, 10UL);
+			p->text, p->user, pc->insyscall ? pc->psstate : "Running",
+			p->time[TUser], p->time[TSys], ms, p->time[TCUser], p->time[TCSys],
+			p->time[TCReal], 0UL, 10UL, 10UL);
 		break;
 	case Qns:
 		pg = pc->proc->pgrp;
