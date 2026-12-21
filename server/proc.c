@@ -117,6 +117,8 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 		p->args = strdup(up->args);
 	p->time[TReal] = msnow();
 	p->parentpid = up->pid;
+	if((p->sess = up->sess) != nil)
+		incref(p->sess);
 	lock(&waitlk);
 	if((flag & P9_RFNOWAIT) == 0){
 		p->parent = up;
@@ -333,6 +335,7 @@ connexit(Conn *c)
 	closepgrp(p->pgrp);
 	closergrp(p->rgrp);
 	closeegrp(p->egrp);
+	closesession(p->sess);
 	cclose(p->slash);
 	cclose(p->dot);
 	free(p);

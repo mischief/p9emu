@@ -332,6 +332,13 @@ on_async(int sig, siginfo_t *si, void *ctx)
 	const int saved = errno;
 
 	(void)si;
+	if (sig == SIGINT && p->sessint) {
+		const struct p9emu_wire_intr in = {.flags =
+		                                       P9EMU_WIRE_IKILLSESS};
+		(void)send(p->note_fd, &in, sizeof(in),
+		           MSG_DONTWAIT | MSG_NOSIGNAL);
+		goto out;
+	}
 	if (!queue(p, sig == SIGINT ? "interrupt" : "alarm", 0))
 		goto out;
 	if (p->in_call) {

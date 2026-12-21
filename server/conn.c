@@ -270,6 +270,10 @@ newbootchild(Conn *c)
 	p->arg = c;
 	p->egrp = newegrp();
 	envcpy(p->egrp, bootproc->egrp);
+	p->sess = mallocz(sizeof *p->sess, 1);
+	if(p->sess == nil)
+		panic("no memory for a session");
+	p->sess->ref = 1;
 	p->slash = cclone(bootproc->slash);
 	p->dot = cclone(bootproc->dot);
 	return p;

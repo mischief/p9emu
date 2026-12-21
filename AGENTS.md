@@ -35,8 +35,9 @@ dispatch. See README.md for the build, tests and file layout.
 - `kproc` shares the namespace and fds of the caller. A kernel process
   that a client request starts must close its fd group, or it keeps
   host pipes open. A long-lived one calls `kprocdetach`.
-- Each SDL window is a `Term` (screen.h). A Pgrp holds its Term, so a
-  bind of `#i` gives the window to the whole namespace. Chans of `#i`,
+- Each SDL window is a `Term` (screen.h). A `Session`, the processes
+  that descend from one p9emu started from Linux, holds its Term, as a
+  9front machine has one screen whatever the namespaces. Chans of `#i`,
   `#m` and `#b` keep the Term id in `dev`. Device entry points call
   `useterm`, which sets the per-thread `curterm` that the device state
   macros read.

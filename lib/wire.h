@@ -48,7 +48,11 @@ struct p9emu_wire_req {
 /* Interrupt request seq, if the server still runs it. */
 struct p9emu_wire_intr {
 	uint32_t seq;
+	uint32_t flags;
 };
+
+/* In p9emu_wire_intr: end every process of the session, for p9emu -b. */
+#define P9EMU_WIRE_IKILLSESS 1u
 
 /* In a reply: the server sent notes since the last reply. */
 #define P9EMU_WIRE_RNOTE 1u

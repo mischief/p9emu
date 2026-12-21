@@ -80,11 +80,13 @@ ppid)
 	[ "$1" = "$2" ] && [ "$1" = "$3" ] || { echo "$out"; exit 1; }
 	;;
 draw-term)
-	# Each namespace that binds #i has its own window and draw clients.
+	# Each p9emu started from Linux has its own window and draw clients.
 	a=$(run "$bin/rc" -c "bind -a '#i' /dev; cat /dev/draw/new" | awk '{print $1}') || exit 1
 	b=$(run "$bin/rc" -c "bind -a '#i' /dev; cat /dev/draw/new" | awk '{print $1}') || exit 1
 	c=$(run "$bin/rc" -c "bind -a '#i' /dev; x=\`{cat /dev/draw/new}; cat /dev/draw/new" | awk '{print $1}') || exit 1
-	[ "$a $b $c" = "1 1 2" ] || { echo "$a $b $c"; exit 1; }
+	# A new namespace in the same session shares the window, as kbdfs does.
+	d=$(run "$bin/rc" -c "@{rfork n; bind -a '#i' /dev; x=\`{cat /dev/draw/new}}; bind -a '#i' /dev; cat /dev/draw/new" | awk '{print $1}') || exit 1
+	[ "$a $b $c $d" = "1 1 2 2" ] || { echo "$a $b $c $d"; exit 1; }
 	;;
 bin-name)
 	# A program name without a slash is in /bin of the namespace.
@@ -102,6 +104,20 @@ autostart)
 	sleep 0.5
 	"$emu" -k 2>/dev/null && exit 1
 	exit 0
+	;;
+boot-int)
+	# SIGINT to p9emu -b ends every process of its session.
+	(sleep 30 | env --default-signal=INT "$emu" -s "$sock" -b cpu > "$tmp/out" 2>&1) &
+	for i in $(seq 1 50); do
+		run "$bin/rc" -c 'ps' 2>/dev/null | grep -q ' init$' && break
+		sleep 0.1
+	done
+	pid=$(pgrep -f '^p9emu: /amd64/init' -s 0 | head -1)
+	[ -n "$pid" ] || { echo "no init"; exit 1; }
+	kill -INT "$pid"
+	sleep 1
+	n=$(run "$bin/rc" -c 'ps' | grep -cv ' ps$')
+	[ "$n" = 0 ] || { run "$bin/rc" -c ps; exit 1; }
 	;;
 root-mtpt)
 	# An empty mount point of #/ reads as an empty directory.

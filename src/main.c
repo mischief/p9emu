@@ -314,6 +314,7 @@ main(int argc, char *argv[])
 		err(1, "strdup");
 	connect_proc(&proc, sock);
 	free(sock);
+	proc.sessint = service != NULL;
 	load_fd(open_binary(&proc, argv[0]), argv[0], &l);
 	/* argv[0] is the last path element, as rc gives it. */
 	const char *slash = strrchr(argv[0], '/');

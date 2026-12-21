@@ -55,6 +55,7 @@ struct p9emu_proc {
 	uint64_t bss; /* lowest address brk can go to */
 	uint64_t text_end;
 	uint32_t pid; /* Plan 9 pid, from the server */
+	int sessint;  /* SIGINT ends the session: the first process of -b */
 	int srv_fd;   /* connection to the server */
 	uint8_t *msg; /* P9EMU_WIRE_MSGMAX bytes for requests and replies */
 	int trace_fd; /* -1: no syscall trace */

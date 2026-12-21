@@ -94,9 +94,15 @@ p9emu -b cpu
 p9emu -b terminal
 ```
 
-A namespace gets its own window when it first attaches `#i`, `#m` or
-`#b`; its children share it. So `p9emu -b terminal` and a second
-`p9emu -b terminal` open two windows, and programs in rio draw in rio.
+Each `p9emu` started from Linux, with all the processes that descend
+from it, gets one window when it first attaches `#i`, `#m` or `#b`. So
+`p9emu -b terminal` and a second `p9emu -b terminal` open two windows,
+and programs in rio draw in rio. Closing the window ends every process
+of that session, as a 9front machine powers off. In the terminal that
+runs `p9emu -b`, ^C does the same; the console is the window. Otherwise
+^C is the note `interrupt` for the foreground note group: a process
+that makes a new note group with `rfork(RFNOTEG)` gets a new Linux
+process group. Del in a rio window sends `interrupt`, as on 9front.
 Until then the server needs no display. Set `SDL_VIDEODRIVER` to choose the SDL driver, such
 as `dummy` for no window.
 

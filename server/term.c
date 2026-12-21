@@ -45,29 +45,27 @@ newterm(void)
 	return t;
 }
 
-/*
- * The window of up's namespace, made on first use. The Pgrp keeps a
- * reference, so a bind of #i gives the window to the whole namespace.
- */
+/* The window of up's session, made on first use. The session holds it. */
 Term*
 termattach(void)
 {
-	Pgrp *pg;
+	Session *s;
 	Term *t;
 
-	pg = up->pgrp;
-	wlock(&pg->ns);
-	if((t = pg->term) == nil){
+	if((s = up->sess) == nil)
+		error(Enodev);
+	qlock(s);
+	if((t = s->term) == nil){
 		if(waserror()){
-			wunlock(&pg->ns);
+			qunlock(s);
 			nexterror();
 		}
 		t = newterm();
 		poperror();
 		t->ref = 1;
-		pg->term = t;
+		s->term = t;
 	}
-	wunlock(&pg->ns);
+	qunlock(s);
 	curterm = t;
 	return t;
 }
@@ -142,18 +140,15 @@ termclose(Term *t)
 	termcheck(t);
 }
 
+/* The last process of s exits: release its window. */
 void
-termhold(Term *t)
+closesession(Session *s)
 {
-	incref(t);
-}
+	Term *t;
 
-/* A namespace that used t is gone. */
-void
-termrelease(Term *t)
-{
-	if(t == nil)
+	if(s == nil || decref(s) != 0)
 		return;
-	if(decref(t) == 0)
+	if((t = s->term) != nil && decref(t) == 0)
 		termcheck(t);
+	free(s);
 }

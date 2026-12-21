@@ -50,6 +50,9 @@ procadd(Conn *c)
 	lock(&tablk);
 	c->tabnext = tab;
 	tab = c;
+	/* A child forked while its session is killed ends too. */
+	if(c->proc->sess != nil && c->proc->sess->dying)
+		postnote(c->proc, 0, "kill", NExit);
 	unlock(&tablk);
 }
 
@@ -67,16 +70,34 @@ procdel(Conn *c)
 	unlock(&tablk);
 }
 
-/* Post a note to each process that uses window t. */
+/* End each process of session s, as 9front's Proc_exitme does. */
 void
-postterm(struct Term *t, char *msg)
+killsession(Session *s)
+{
+	Conn *pc;
+
+	if(s == nil)
+		return;
+	lock(&tablk);
+	s->dying = 1;
+	for(pc = tab; pc != nil; pc = pc->tabnext)
+		if(pc->proc->sess == s)
+			postnote(pc->proc, 0, "kill", NExit);
+	unlock(&tablk);
+}
+
+/* The window of t closed: end its session, as a machine powers off. */
+void
+killterm(struct Term *t)
 {
 	Conn *pc;
 
 	lock(&tablk);
 	for(pc = tab; pc != nil; pc = pc->tabnext)
-		if(pc->proc->pgrp != nil && pc->proc->pgrp->term == t)
-			postnote(pc->proc, 0, msg, NUser);
+		if(pc->proc->sess != nil && pc->proc->sess->term == t){
+			pc->proc->sess->dying = 1;
+			postnote(pc->proc, 0, "kill", NExit);
+		}
 	unlock(&tablk);
 }
 

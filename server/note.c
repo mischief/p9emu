@@ -86,6 +86,10 @@ noteproc(void *v)
 			continue;
 		if(n != sizeof in)
 			break;
+		if(in.flags & P9EMU_WIRE_IKILLSESS){
+			killsession(c->proc->sess);
+			continue;
+		}
 		lock(&c->notelk);
 		c->intrseq = in.seq;
 		if(c->insyscall && c->curseq == in.seq)

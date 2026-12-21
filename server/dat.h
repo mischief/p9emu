@@ -29,6 +29,7 @@ typedef struct Path	Path;
 typedef struct Pgrps	Pgrps;
 typedef struct Pgrp	Pgrp;
 typedef struct Proc	Proc;
+typedef struct Session	Session;
 typedef struct Queue	Queue;
 typedef struct Ref	Ref;
 typedef struct Rendez	Rendez;
@@ -307,6 +308,19 @@ enum
 #define REND(p,s)	((p)->rendhash[(s)&((1<<RENDLOG)-1)])
 #define MOUNTH(p,qid)	((p)->mnthash[(qid).path&((1<<MNTLOG)-1)])
 
+/*
+ * The processes that descend from one p9emu started from Linux. They
+ * share one window, as the processes of a 9front machine share its
+ * screen, whatever their namespaces.
+ */
+struct Session
+{
+	Ref;
+	QLock;
+	struct Term	*term;		/* window of #i, #m and #b */
+	int	dying;		/* killsession ran: new children end too */
+};
+
 struct Pgrp
 {
 	Ref;
@@ -318,7 +332,6 @@ struct Pgrp
 
 	uvlong	mountid;		/* Mount.id generator */
 	Mindex	*index;			/* for generating /proc/n/ns */
-	struct Term	*term;		/* window of #i, #m and #b */
 	int	nindex;
 };
 
@@ -417,6 +430,7 @@ struct Proc
 	Fgrp	*fgrp;		/* File descriptor group */
 	Rgrp	*rgrp;
 	Egrp	*egrp;		/* Environment group */
+	Session	*sess;
 	ulong	noteid;		/* Equivalent of note group */
 	char	*args;		/* quoted argv from exec */
 

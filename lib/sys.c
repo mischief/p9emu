@@ -349,8 +349,12 @@ sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 
 	const int32_t flag = arg_int(a[0]);
 
-	if ((flag & P9_RFPROC) == 0)
-		return sys_fd_call(p, P9_SYS_RFORK, a, 1);
+	if ((flag & P9_RFPROC) == 0) {
+		const int64_t r = sys_fd_call(p, P9_SYS_RFORK, a, 1);
+		if (r >= 0 && (flag & P9_RFNOTEG) != 0)
+			(void)setpgid(0, 0);
+		return r;
+	}
 	if ((flag & P9_RFMEM) != 0 && p9emu_mem_share(p) < 0)
 		return fail_str(p, "no memory for RFMEM");
 	/* Without RFMEM, the child gets the shared segments as they are now. */
@@ -378,6 +382,11 @@ sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 			(void)close(p->diag_fd);
 		p->diag_fd = -1;
 		p->pid = (uint32_t)r;
+		p->sessint = 0;
+		/* A note group is a Linux process group, so ^C reaches one
+		 * group. */
+		if ((flag & P9_RFNOTEG) != 0)
+			(void)setpgid(0, 0);
 		p->nnote = 0;
 		p->notified = 0;
 		p->noteureg = 0;

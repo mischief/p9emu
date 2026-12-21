@@ -387,9 +387,8 @@ event(SDL_Event *e)
 	case SDL_WINDOWEVENT:
 		switch(e->window.event){
 		case SDL_WINDOWEVENT_CLOSE:
-			/* As when a rio window is deleted. */
 			SDL_HideWindow(t->win);
-			postterm(t, "hangup");
+			killterm(t);
 			break;
 		case SDL_WINDOWEVENT_SIZE_CHANGED:
 			resize(t, e->window.data1, e->window.data2);
