@@ -8,7 +8,7 @@ srv_opts = ['c_std=gnu11', 'warning_level=1', 'werror=true']
 
 # Changed copies of drawterm and 9front files build with drawterm's flags.
 dt_kern = static_library('dtkern', dt_kern_src, 'devcons.c', 'devdup.c', 'devenv.c',
-  'devfs.c', 'devip-posix.c', 'devlfd.c', 'devmouse.c', 'devroot.c', 'devsrv.c', 'stub.c',
+  'devfs.c', 'devip-posix.c', 'devlfd.c', 'devmouse.c', 'exportfs.c', 'exportq.c', 'devroot.c', 'devsrv.c', 'stub.c',
   include_directories: dt_inc,
   c_args: dt_args,
   override_options: dt_opts,
