@@ -104,7 +104,7 @@ void connexit(Conn *c);
 int fdprint(Chan *c, int fd, char *s, int ns);
 
 /*
- * Syscalls in drawterm's kern/sysfile.c. Each returns -1 on error, with
+ * Syscalls in sysfile.c. Each returns -1 on error, with
  * the message in up->syserrstr.
  */
 int sysbind(char *old, char *new, int flag);
@@ -124,6 +124,7 @@ int sysremove(char *path);
 vlong sysseek(int fd, vlong off, int whence);
 int sysstat(char *name, uchar *buf, int n);
 int syswstat(char *name, uchar *buf, int n);
+long syswrite(int fd, void *buf, long n);
 
 /* Without a wrapper in sysfile.c: call inside waserror. */
 long _sysfd2path(int fd, char *buf, uint nbuf);

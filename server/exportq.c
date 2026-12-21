@@ -7,6 +7,7 @@
 #include "dat.h"
 #include "fns.h"
 #include "error.h"
+#include "server.h"
 
 typedef struct Rmsg Rmsg;
 struct Rmsg {

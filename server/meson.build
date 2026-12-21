@@ -2,6 +2,7 @@
 # warnings do not apply. Undeclared functions are still errors: drawterm
 # returns pointers, which an implicit int declaration truncates.
 srv_args = ['-DPTHREAD', '-D_THREAD_SAFE', '-D_REENTRANT', '-fno-sanitize-trap=all',
+  '-fplan9-extensions',
   '-Werror=implicit-function-declaration', '-Werror=int-conversion',
   '-Wno-missing-braces', '-Wno-parentheses', '-Wno-sign-conversion']
 srv_opts = ['c_std=gnu11', 'warning_level=1', 'werror=true']
@@ -15,7 +16,7 @@ dt_kern = static_library('dtkern', dt_kern_src,
   'pgrp.c', 'posix.c', 'procinit.c', 'qio.c', 'qlock.c', 'rendez.c', 'rwlock.c',
   'sleep.c', 'stub.c', 'sysfile.c', 'waserror.c',
   include_directories: dt_inc,
-  c_args: dt_args,
+  c_args: dt_args + ['-Werror=implicit-function-declaration'],
   override_options: dt_opts,
 )
 

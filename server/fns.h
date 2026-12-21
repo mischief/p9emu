@@ -71,6 +71,8 @@ char*		getconfenv(void);
 long		hostdomainwrite(char*, int);
 long		hostownerwrite(char*, int);
 Block*		iallocb(int);
+Block*		iallocbp(Bpool*);
+void		growbp(Bpool*, int);
 void		ilock(Lock*);
 void		iunlock(Lock*);
 int		incref(Ref*);
