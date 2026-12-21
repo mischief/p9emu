@@ -103,6 +103,15 @@ sys_chdir(struct p9emu_proc *p, const uint64_t *a)
 	return call_name(p, P9_SYS_CHDIR, NULL, arg_ptr(a[0]), NULL, 0);
 }
 
+/* fauth(int fd, char *aname) */
+static int64_t
+sys_fauth(struct p9emu_proc *p, const uint64_t *a)
+{
+	const uint64_t w[P9EMU_WIRE_NARG] = {wire_int(a[0])};
+
+	return call_name(p, P9_SYS_FAUTH, w, arg_ptr(a[1]), NULL, 0);
+}
+
 static int64_t
 sys_remove(struct p9emu_proc *p, const uint64_t *a)
 {
@@ -570,6 +579,7 @@ static const struct sys_entry systab[P9_NSYS] = {
     [P9_SYS_ALARM] = {"alarm", sys_alarm},
     [P9_SYS_EXEC] = {"exec", sys_exec},
     [P9_SYS_EXITS] = {"exits", sys_exits},
+    [P9_SYS_FAUTH] = {"fauth", sys_fauth},
     [P9_SYS_OPEN] = {"open", sys_open},
     [P9_SYS_SLEEP] = {"sleep", sys_sleep},
     [P9_SYS_RFORK] = {"rfork", sys_rfork},

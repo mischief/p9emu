@@ -95,6 +95,35 @@ bin-name)
 	run nosuchprogram 2>/dev/null && exit 1
 	run /bin/echo ok2 | grep -q ok2
 	;;
+bootfile)
+	# The server's -c file sets the boot environment, as plan9.ini.
+	printf '# comment\n[menu]\nfoo=bar baz\n  service=cpu\r\n' > "$tmp/plan9.ini"
+	SDL_VIDEODRIVER=dummy "$srv" -c "$tmp/plan9.ini" -l "$(dirname "$0")/../rc" \
+		-r "$root" -s "$tmp/c.sock" > "$tmp/c.log" 2>&1 &
+	cpid=$!
+	i=0
+	while [ ! -S "$tmp/c.sock" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
+	out=$("$emu" -s "$tmp/c.sock" "$bin/rc" -c 'echo $foo/$service/$#foo')
+	kill $cpid
+	[ "$out" = "bar baz/cpu/1" ] || { echo "got '$out'"; cat "$tmp/c.log"; exit 1; }
+	;;
+announce-addr)
+	# With -A, an announce on a given address listens on that address only.
+	command -v ss >/dev/null || exit 77
+	SDL_VIDEODRIVER=dummy "$srv" -A -r "$root" -s "$tmp/a.sock" > "$tmp/a.log" 2>&1 &
+	apid=$!
+	i=0
+	while [ ! -S "$tmp/a.sock" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
+	port=$((40000 + $$ % 20000))
+	"$emu" -s "$tmp/a.sock" "$bin/aux/listen1" -t "tcp!127.0.0.1!$port" "$bin/echo" > /dev/null 2>&1 &
+	for i in $(seq 1 50); do
+		ss -ltnH "sport = :$port" | grep -q . && break
+		sleep 0.1
+	done
+	out=$(ss -ltnH "sport = :$port" | awk '{print $4}')
+	kill $apid
+	[ "$out" = "127.0.0.1:$port" ] || { echo "got '$out'"; exit 1; }
+	;;
 autostart)
 	# Without a server, p9emu starts one; -k stops it.
 	export P9EMU_SOCK="$tmp/auto.sock" P9EMU_ROOT="$root"

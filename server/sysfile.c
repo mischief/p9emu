@@ -1386,3 +1386,45 @@ sys_fwstat(va_list)
 {
 	error("old fwstat system call - recompile");
 }
+
+/* 9front's sysfauth, from port/auth.c. */
+uintptr
+ksysfauth(va_list list)
+{
+	Chan *c, *ac;
+	char *aname;
+	int fd;
+
+	fd = va_arg(list, int);
+	aname = va_arg(list, char*);
+	aname = validnamedup(aname, 1);
+	if(waserror()){
+		free(aname);
+		nexterror();
+	}
+	c = fdtochan(fd, ORDWR, 0, 1);
+	if(waserror()){
+		cclose(c);
+		nexterror();
+	}
+
+	ac = mntauth(c, aname);
+	/* at this point ac is responsible for keeping c alive */
+	poperror();	/* c */
+	cclose(c);
+	poperror();	/* aname */
+	free(aname);
+
+	if(waserror()){
+		cclose(ac);
+		nexterror();
+	}
+
+	/* always mark it close on exec */
+	fd = newfd(ac, OCEXEC);
+	if(fd < 0)
+		error(Enofd);
+	poperror();	/* ac */
+
+	return (uintptr)fd;
+}

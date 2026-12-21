@@ -14,7 +14,7 @@ char *argv0;
 static void
 usage(void)
 {
-	fprint(2, "usage: p9emu-server [-Ae] [-l lib] [-r root] [-s socket]\n");
+	fprint(2, "usage: p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-s socket]\n");
 	exit(2);
 }
 
@@ -37,6 +37,49 @@ bootset(char *name, char *val)
 		panic("bootenv %s: %s", name, up->errstr);
 	ksetenv(name, val, 0);
 	poperror();
+}
+
+static char *bootfile;	/* host path of the plan9.ini-style boot file */
+static int diskless;	/* bootargs names tcp or tls: the root comes from fs */
+
+/* Set the name=value lines of the boot file, as 9front reads plan9.ini. */
+static void
+bootfileenv(void)
+{
+	char *buf, *p, *e, *nl, *eq;
+	long n;
+	int fd;
+
+	if(bootfile == nil)
+		return;
+	p = smprint("#U%s", bootfile);
+	fd = sysopen(p, OREAD);
+	if(fd < 0)
+		panic("boot file %s: %s", bootfile, up->syserrstr);
+	free(p);
+	buf = smalloc(65536);
+	n = syspread(fd, buf, 65535, 0);
+	sysclose(fd);
+	if(n < 0)
+		panic("boot file %s: %s", bootfile, up->syserrstr);
+	buf[n] = 0;
+	for(p = buf; *p != 0; p = nl){
+		if((nl = strchr(p, '\n')) != nil)
+			*nl++ = 0;
+		else
+			nl = p + strlen(p);
+		if((e = strchr(p, '\r')) != nil)
+			*e = 0;
+		while(*p == ' ' || *p == '\t')
+			p++;
+		if(*p == 0 || *p == '#' || *p == '[' || (eq = strchr(p, '=')) == nil)
+			continue;
+		*eq++ = 0;
+		bootset(p, eq);
+		if(strcmp(p, "bootargs") == 0)
+			diskless = strncmp(eq, "tcp", 3) == 0 || strncmp(eq, "tls", 3) == 0;
+	}
+	free(buf);
 }
 
 /* Copy a file into the boot environment, if it exists. */
@@ -75,6 +118,7 @@ bootenv(void)
 	bootset("service", "terminal");
 	bootset("rootdir", "/root");
 	envfile("timezone", "/adm/timezone/local");
+	bootfileenv();
 }
 
 int exportfs(int fd);
@@ -147,6 +191,8 @@ bootns(char *root, char *lib)
 	mustbind(r, "/rc", MREPL);
 	free(r);
 	mustbind("#c", "/dev", MBEFORE);
+	/* As bootrc: factotum finds #¤/caphash in /dev. */
+	mustbind("#¤", "/dev", MAFTER);
 	mustbind("#e", "/env", MREPL|MCREATE);
 	mustbind("#s", "/srv", MREPL|MCREATE);
 	mustbind("#d", "/fd", MREPL);
@@ -172,7 +218,7 @@ bootns(char *root, char *lib)
 	if(sysbind(r, "/tmp", MREPL|MCREATE) < 0)
 		print("p9emu-server: no %s: %s\n", r, up->syserrstr);
 	free(r);
-	mustbind("#I", "/net", MAFTER);
+	mustbind("#Ics", "/net", MAFTER);
 	mustbind("#a", "/net", MAFTER);
 	if(syschdir("/") < 0)
 		panic("chdir /: %s", up->syserrstr);
@@ -257,10 +303,13 @@ main(int argc, char **argv)
 	root = nil;
 	sock = nil;
 	idle = 0;
-	while((ch = getopt(argc, argv, "Ael:r:s:")) != -1){
+	while((ch = getopt(argc, argv, "Aec:l:r:s:")) != -1){
 		switch(ch){
 		case 'A':
 			netany = 1;
+			break;
+		case 'c':
+			bootfile = optarg;
 			break;
 		case 'e':
 			idle = 1;
@@ -295,6 +344,8 @@ main(int argc, char **argv)
 		root = smprint("%s/.local/share/p9emu/root", getenv("HOME"));
 	root = hostabs(root);
 	lib = hostabs(lib);
+	if(bootfile != nil)
+		bootfile = hostabs(bootfile);
 
 	eve = getuser();
 	osinit();
@@ -307,7 +358,9 @@ main(int argc, char **argv)
 	bootproc = up;
 	setupsig();
 	bootns(root, lib);
-	postboot(root);
+	/* A diskless server gets /srv/boot from the file server at boot. */
+	if(!diskless)
+		postboot(root);
 	if(p9emu_sock_lock(sock) <= 0)
 		sysfatal("a server runs on %s", sock);
 	lfd = p9emu_sock_listen(sock);

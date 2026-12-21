@@ -9,6 +9,8 @@
 #include <netinet/tcp.h>
 #include <netdb.h>
 #include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 
 #include "u.h"
 #include "lib.h"
@@ -239,12 +241,15 @@ so_bind(int fd, int su, unsigned short port, unsigned char *addr)
 	memset(&ss, 0, sizeof(ss));
 	ss.ss_family = family(addr);
 
+	/* The address too, so that tcp!127.0.0.1!564 listens on loopback only. */
 	switch(ss.ss_family){
 	case AF_INET:
 		hnputs(&((struct sockaddr_in*)&ss)->sin_port, port);
+		memcpy(&((struct sockaddr_in*)&ss)->sin_addr, addr+IPv4off, IPv4addrlen);
 		break;
 	case AF_INET6:
 		hnputs(&((struct sockaddr_in6*)&ss)->sin6_port, port);
+		memcpy(&((struct sockaddr_in6*)&ss)->sin6_addr, addr, IPaddrlen);
 		break;
 	}
 
@@ -302,4 +307,78 @@ int
 so_recv(int fd, void *d, int n, int f)
 {
 	return recv(fd, d, n, f);
+}
+
+/* An interface address in 9front's 16-byte form, or -1 if not IP. */
+static int
+ifcaddr(struct sockaddr *sa, uchar *ip)
+{
+	if(sa == nil)
+		return -1;
+	switch(sa->sa_family){
+	case AF_INET:
+		v4tov6(ip, (uchar*)&((struct sockaddr_in*)sa)->sin_addr);
+		return 0;
+	case AF_INET6:
+		memmove(ip, &((struct sockaddr_in6*)sa)->sin6_addr, IPaddrlen);
+		return 0;
+	}
+	return -1;
+}
+
+/*
+ * The status file of host interface i, as 9front's ipifc writes it:
+ * the length, or -1 if there is no interface i.
+ */
+int
+so_ifcstatus(int i, char *buf, int n)
+{
+	struct ifaddrs *ifa, *a;
+	char *names[64], dev[64];
+	uchar ip[IPaddrlen], mask[IPaddrlen], net[IPaddrlen];
+	int j, k, m, nn, plen, nether;
+
+	if(getifaddrs(&ifa) < 0)
+		return -1;
+	nn = 0;
+	for(a = ifa; a != nil; a = a->ifa_next){
+		if(ifcaddr(a->ifa_addr, ip) < 0)
+			continue;
+		for(j = 0; j < nn; j++)
+			if(strcmp(names[j], a->ifa_name) == 0)
+				break;
+		if(j == nn && nn < nelem(names))
+			names[nn++] = a->ifa_name;
+	}
+	if(i < 0 || i >= nn){
+		freeifaddrs(ifa);
+		return -1;
+	}
+	nether = 0;
+	for(j = 0; j < i; j++)
+		if(strcmp(names[j], "lo") != 0)
+			nether++;
+	if(strcmp(names[i], "lo") == 0)
+		strcpy(dev, "/dev/null");
+	else
+		snprint(dev, sizeof dev, "/net/ether%d", nether);
+	m = snprint(buf, n, "device %s maxtu 1500 sendra 0 recvra 0 mflag 0 oflag 0"
+		" maxraint 600000 minraint 600000 linkmtu 0 reachtime 0 rxmitra 0 ttl 255 routerlt 0"
+		" pktin 0 pktout 0 errin 0 errout 0 speed 0 delay 0\n", dev);
+	for(a = ifa; a != nil; a = a->ifa_next){
+		if(strcmp(a->ifa_name, names[i]) != 0 || ifcaddr(a->ifa_addr, ip) < 0)
+			continue;
+		if(ifcaddr(a->ifa_netmask, mask) < 0)
+			memset(mask, 0xff, IPaddrlen);
+		if(a->ifa_addr->sa_family == AF_INET)
+			memset(mask, 0xff, IPv4off);
+		plen = 0;
+		for(k = 0; k < IPaddrlen; k++){
+			net[k] = ip[k] & mask[k];
+			plen += __builtin_popcount(mask[k]);
+		}
+		m += snprint(buf+m, n-m, "\t%-40I /%-9d %-40I %-12d %-12d\n", ip, plen, net, 0, 0);
+	}
+	freeifaddrs(ifa);
+	return m;
 }

@@ -81,7 +81,7 @@ The full usage:
 p9emu [-t] [-s socket] program [arg ...]
 p9emu [-t] [-s socket] -b terminal|cpu [arg ...]
 p9emu [-s socket] -k
-p9emu-server [-Ae] [-l lib] [-r root] [-s socket]
+p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-s socket]
 ```
 
 - `program` is a path in the Plan 9 namespace. A name without a
@@ -89,6 +89,8 @@ p9emu-server [-Ae] [-l lib] [-r root] [-s socket]
 - `-b` boots as 9front does for `service=terminal` or `service=cpu`.
 - `-t` writes each system call and its result to standard error.
 - `-k` stops the server.
+- `-c` reads a plan9.ini-style file of `name=value` lines into the
+  boot environment, for example `service=cpu` or `nvram=`.
 
 The first `p9emu` starts the server. The server stops 2 seconds after
 its last client exits. Its log is the socket path with `.log`, for
@@ -176,7 +178,8 @@ The server has these devices:
 |---|---|
 | `#U` | host files |
 | `#c`, `#e`, `#s`, `#d`, `#p`, `#\|` | cons, env, srv, dup, proc, pipe |
-| `#I`, `#a` | host sockets; TLS |
+| `#I`, `#a` | host sockets, and host interfaces in `ipifc`; TLS |
+| `#¤` | capabilities, so that a server can change user |
 | `#M`, `#L` | mount driver; host fds |
 | `#i`, `#m`, `#b` | draw, mouse and keyboard, on an SDL2 window |
 | `#S` | empty |
@@ -186,6 +189,14 @@ namespace from 9front's `/lib/namespace`. `p9emuboot` does the last
 part of 9front's bootrc: it starts factotum, and kbdfs for a terminal,
 then runs `init`. An announce on all addresses listens on loopback
 only, unless the server runs with `-A`.
+
+A server whose boot file sets `bootargs=tls` or `bootargs=tcp` is
+diskless, as on 9front. Its root holds only the boot tree, which
+`mkroot.sh -b iso dir` installs. `p9emuboot` mounts the root from
+`$fs`, over TLS on port 17020 or 9P on port 564, and puts it in place
+of the boot tree. A cpu server reads its hostowner key from the
+`$nvram` file, so it can make its own tickets before the auth server
+runs.
 
 ## Development
 

@@ -148,6 +148,12 @@ syswrite(int fd, void *buf, long n)
 }
 
 int
+sysfauth(int fd, char *aname)
+{
+	SYSCALL(-1, ksysfauth, fd, aname);
+}
+
+int
 sysremove(char *path)
 {
 	SYSCALL(-1, ksysremove, path);

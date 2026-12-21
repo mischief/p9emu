@@ -33,6 +33,10 @@ enum
 	Qlocal,
 	Qlisten,
 
+	Qipifc,			/* ipifc: the host's interfaces, read only */
+	Qifcdir,
+	Qifcstatus,
+
 	MAXPROTO	= 4
 };
 #define TYPE(x) 	((int)((x).path & 0xf))
@@ -163,7 +167,7 @@ ipgen(Chan *c, char *nname, Dirtab *d, int nd, int s, Dir *dp)
 	case Qtopdir:
 		if(s == DEVDOTDOT){
 			mkqid(&q, QID(0, 0, Qtopdir), 0, QTDIR);
-			snprint(up->genbuf, sizeof up->genbuf, "#I%lud", c->dev);
+			snprint(up->genbuf, sizeof up->genbuf, c->dev ? "#Ics" : "#I");
 			devdir(c, q, up->genbuf, 0, network, 0555, dp);
 			return 1;
 		}
@@ -173,13 +177,49 @@ ipgen(Chan *c, char *nname, Dirtab *d, int nd, int s, Dir *dp)
 			return 1;
 		}
 		s -= np;
-		return ip1gen(c, s+Qtopbase, dp);
+		/* As 9front, #I has no cs; #Ics does. */
+		if(c->dev == 1){
+			if(s == 0)
+				return ip1gen(c, Qcs, dp);
+			s--;
+		}
+		if(s == 0){
+			mkqid(&q, QID(0, 0, Qipifc), 0, QTDIR);
+			devdir(c, q, "ipifc", 0, network, 0555, dp);
+			return 1;
+		}
+		return -1;
 	case Qcs:
 		return ip1gen(c, TYPE(c->qid), dp);
+	case Qipifc:
+		if(s == DEVDOTDOT){
+			mkqid(&q, QID(0, 0, Qtopdir), 0, QTDIR);
+			snprint(up->genbuf, sizeof up->genbuf, c->dev ? "#Ics" : "#I");
+			devdir(c, q, up->genbuf, 0, network, 0555, dp);
+			return 1;
+		}
+		if(so_ifcstatus(s, up->genbuf, sizeof up->genbuf) < 0)
+			return -1;
+		snprint(up->genbuf, sizeof up->genbuf, "%d", s);
+		mkqid(&q, QID(0, s, Qifcdir), 0, QTDIR);
+		devdir(c, q, up->genbuf, 0, network, 0555, dp);
+		return 1;
+	case Qifcdir:
+	case Qifcstatus:
+		if(s == DEVDOTDOT){
+			mkqid(&q, QID(0, 0, Qipifc), 0, QTDIR);
+			devdir(c, q, "ipifc", 0, network, 0555, dp);
+			return 1;
+		}
+		if(s != 0)
+			return -1;
+		mkqid(&q, QID(0, CONV(c->qid), Qifcstatus), 0, QTFILE);
+		devdir(c, q, "status", 0, network, 0444, dp);
+		return 1;
 	case Qprotodir:
 		if(s == DEVDOTDOT){
 			mkqid(&q, QID(0, 0, Qtopdir), 0, QTDIR);
-			snprint(up->genbuf, sizeof up->genbuf, "#I%lud", c->dev);
+			snprint(up->genbuf, sizeof up->genbuf, c->dev ? "#Ics" : "#I");
 			devdir(c, q, up->genbuf, 0, network, 0555, dp);
 			return 1;
 		}
@@ -256,6 +296,11 @@ ipattach(char *spec)
 	Chan *c;
 
 	c = devattach('I', spec);
+	/* #Ics adds a cs that asks the host: the boot namespace has no ndb/cs. */
+	if(strcmp(spec, "cs") == 0)
+		c->dev = 1;
+	else if(spec[0] != 0)
+		error(Ebadspec);
 	c->qid.path = QID(0, 0, Qtopdir);
 	c->qid.type = QTDIR;
 	c->qid.vers = 0;
@@ -306,6 +351,9 @@ ipopen(Chan *c, int omode)
 	case Qstatus:
 	case Qremote:
 	case Qlocal:
+	case Qipifc:
+	case Qifcdir:
+	case Qifcstatus:
 		if(omode != OREAD)
 			error(Eperm);
 		break;
@@ -408,7 +456,21 @@ ipread(Chan *ch, void *a, long n, vlong offset)
 	case Qprotodir:
 	case Qtopdir:
 	case Qconvdir:
+	case Qipifc:
+	case Qifcdir:
 		return devdirread(ch, a, n, 0, 0, ipgen);
+	case Qifcstatus:
+		p = smalloc(8192);
+		if(waserror()){
+			free(p);
+			nexterror();
+		}
+		if(so_ifcstatus(CONV(ch->qid), p, 8192) < 0)
+			error(Enonexist);
+		n = readstr(offset, a, n, p);
+		poperror();
+		free(p);
+		return n;
 	case Qctl:
 		sprint(buf, "%d", CONV(ch->qid));
 		return readstr(offset, p, n, buf);

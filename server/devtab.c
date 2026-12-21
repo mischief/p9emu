@@ -18,6 +18,8 @@ extern Dev srvdevtab;
 extern Dev dupdevtab;
 extern Dev procdevtab;
 extern Dev tlsdevtab;
+extern Dev capdevtab;
+extern Dev capdevtab;
 extern Dev sddevtab;
 extern Dev drawdevtab;
 extern Dev mousedevtab;
@@ -36,6 +38,8 @@ Dev *devtab[] = {
 	&dupdevtab,
 	&procdevtab,
 	&tlsdevtab,
+	&capdevtab,
+	&capdevtab,
 	&sddevtab,
 	&drawdevtab,
 	&mousedevtab,

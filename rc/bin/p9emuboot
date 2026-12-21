@@ -1,13 +1,53 @@
 #!/bin/rc
 # The end of 9front's bootrc: start factotum, and for a terminal kbdfs,
-# then run init with termrc (service=terminal) or cpurc (service=cpu).
+# get the root from $fs if bootargs is tcp or tls, then run init with
+# termrc (service=terminal) or cpurc (service=cpu).
 rfork e
-if(! test -e /srv/factotum)
-	auth/factotum -n -sfactotum
+if(! test -e /srv/factotum){
+	x=(auth/factotum -n -sfactotum)
+	# As bootrc: a cpu server takes its hostowner key from nvram.
+	if(~ $service cpu && ! ~ $#nvram 0)
+		x=($x -S)
+	$x
+}
 if(~ $service terminal){
 	# kbdfs makes /dev/kbd and /dev/cons from the keys of the window.
 	if(! test -e /srv/cons)
 		@{rfork n; bind -a '#b' /dev; bind -a '#m' /dev; aux/kbdfs -q -s cons}
+}
+# As bootrc's net.rc: post the file server as /srv/boot. Where bootrc
+# would ask at the console, retry for a minute: the fs may still be starting.
+fn connect{
+	switch($bootargs){
+	case tls*
+		srvtls -q tcp!$fs!17020 boot
+	case tcp*
+		srv -q tcp!$fs!564 boot
+	}
+}
+if(~ $bootargs tls* tcp*){
+	rfork n
+	n=()
+	while(! {test -e /srv/boot || connect} || ! mount /srv/boot /root){
+		rm -f /srv/boot
+		n=($n x)
+		if(~ $#n 30){
+			echo p9emuboot: cannot mount the root from $fs >[1=2]
+			exit fs
+		}
+		sleep 2
+	}
+	# As bootrc: the root from $fs takes the place of the boot tree.
+	# The tools run from /boot while / changes.
+	bind /$cputype/bin /boot
+	/boot/unmount /
+	/boot/bind -a /root /
+	/boot/bind /root/rc /rc
+	/boot/bind /$cputype/bin /bin
+	/boot/bind -a /rc/bin /bin
+	/boot/unmount /boot
+}
+if(~ $service terminal){
 	# A new user gets 9front's profile, which starts rio.
 	if(! test -f /usr/$user/lib/profile){
 		mkdir -p /usr/$user

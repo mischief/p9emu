@@ -4,6 +4,7 @@
 #include "dat.h"
 #include "fns.h"
 #include "error.h"
+#include <authsrv.h>
 
 Conf conf = 
 {
@@ -15,4 +16,4 @@ Conf conf =
 char *eve = "eve";
 ulong kerndate;
 int cpuserver;
-char hostdomain[] = "drawterm.net";
+char hostdomain[DOMLEN] = "drawterm.net";

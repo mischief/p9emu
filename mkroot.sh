@@ -3,9 +3,13 @@
 # directory ROOT. 7z extracts a small bootstrap. Then, under p9emu, the
 # installer's inst/copydist copies the distribution, and the zone file
 # becomes /adm/timezone/local, as inst/tzsetup does (default US_Eastern).
+# With -b, ROOT gets only the boot tree of 9front's kernel (bootfs.proto
+# and factotum), for a server that boots its root from a file server.
 set -eu
 
-[ $# -ge 2 ] || { echo "usage: $0 iso root [timezone]" >&2; exit 2; }
+boot=
+[ "${1:-}" = -b ] && { boot=1; shift; }
+[ $# -ge 2 ] || { echo "usage: $0 [-b] iso root [timezone]" >&2; exit 2; }
 iso=$(realpath "$1")
 root=$2
 tz=${3:-US_Eastern}
@@ -32,6 +36,22 @@ while [ ! -S "$tmp/sock" ]; do
 	[ $i -gt 500 ] && { cat "$tmp/server.log" >&2; exit 1; }
 	sleep 0.01
 done
+
+if [ -n "$boot" ]; then
+	# Lines with a source file are bootrc's own scripts; p9emuboot does their work.
+	"$emu" -s "$tmp/sock" "$tmp/boot/amd64/bin/rc" -c "
+		mntgen -s slashn /n
+		9660srv
+		mount /srv/9660 /n/dist /mnt/term$iso || exit mount
+		bind -c /mnt/term$root /n/newfs || exit bind
+		awk '/ /{next} {print} /^		auth\$/{print \"			factotum\"}' \\
+			/n/dist/sys/src/9/boot/bootfs.proto >/tmp/boot.proto
+		disk/mkfs -z 16372 -s /n/dist -d /n/newfs /tmp/boot.proto
+	"
+	mkdir -p "$root/usr"
+	echo "installed the 9front boot tree in $root"
+	exit 0
+fi
 
 "$emu" -s "$tmp/sock" "$tmp/boot/amd64/bin/rc" -c "
 	mntgen -s slashn /n

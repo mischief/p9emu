@@ -177,6 +177,8 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 		return s1 ? syschdir(s1) : badarg();
 	case P9_SYS_REMOVE:
 		return s1 ? sysremove(s1) : badarg();
+	case P9_SYS_FAUTH:
+		return s1 ? sysfauth((int)q->a[0], s1) : badarg();
 	case P9_SYS_FD2PATH:
 		r = fd2path((int)q->a[0], (char*)out, clampcount(q->a[1]));
 		if(r == 0)

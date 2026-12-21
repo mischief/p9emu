@@ -100,6 +100,7 @@ int syspipe(int *fd);
 long syspread(int fd, void *buf, long n, vlong off);
 long syspwrite(int fd, void *buf, long n, vlong off);
 int sysremove(char *path);
+int sysfauth(int fd, char *aname);
 vlong sysseek(int fd, vlong off, int whence);
 int sysstat(char *name, uchar *buf, int n);
 int syswstat(char *name, uchar *buf, int n);
