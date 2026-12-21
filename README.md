@@ -3,124 +3,199 @@
 Copyright (c) 2026 Nick Owens <mischief@offblast.org>  
 ISC License — see [LICENSE](LICENSE)
 
-Run 9front amd64 binaries on Linux. p9emu maps the a.out at the
-addresses the 9front kernel uses and runs it natively. Linux syscall user
-dispatch (`PR_SYS_DISPATCH_INCLUSIVE_ON`, Linux 6.17 or later) sends each
-syscall from the Plan 9 text to a SIGSYS handler.
-
-Syscalls on names, fds and the namespace go to `p9emu-server`, which runs
-the Plan 9 kernel file code (chan.c, pgrp.c, sysfile.c, devmnt.c and
-others) on host threads. It started from drawterm's copy, and parts are
-now 9front's. One client connection is one Plan 9
-process. See [docs/design.md](docs/design.md) and
-[docs/wire.md](docs/wire.md).
-
-`rfork(RFPROC)` forks the Linux process and gives the child its own
-connection. `exec` resolves the name in the namespace; the client maps
-the new image in the same Linux process and keeps its connection. rc runs commands,
-pipelines and `#!` scripts, and a bind is seen by the children that
-inherit the namespace.
-
-Each process has an environment group, shared or copied by `rfork` as
-in 9front. A process started from Linux gets a copy of the boot
-environment: `user`, `sysname`, `cputype`, `objtype`, `service`,
-`rootdir`, and `timezone` from `/adm/timezone/local`.
-
-Notes work as in 9front: `notify`, `noted`, `alarm`, and the notes the
-server posts, such as `sys: write on closed pipe`. SIGINT is the note
-`interrupt`, and a fault in Plan 9 code is a `sys: trap` note. A wait
-message names the process, as in 9front.
-
-The server has these devices: `#U` (host files), `#c`, `#e`, `#|`,
-`#I` (host sockets), `#a` (TLS), `#M`, `#L` (host fds), `#s` (`/srv`),
-`#d` (`/fd`), `#p` (`/proc`), an empty `#S`, and `#i` (draw), `#m`
-(mouse) and `#b` (keyboard) on an SDL2 window. `#s` and `#d` come from 9front. `#p`
-has `args`, `ctl` (`kill`), `fd`, `note`, `notepg`, `noteid`, `ns` and
-`status`, so `ps`, `kill`, `slay` and `ns` work.
-
-The server posts the root tree as `/srv/boot`, a 9P server, so
-`auth/newns` builds the namespace from 9front's `/lib/namespace`.
-`p9emuboot` does the last part of 9front's bootrc: it starts factotum,
-and for a terminal kbdfs, then runs `init`, which runs `cpurc` or
-`termrc`. A new user gets 9front's `newuser` profile, which starts rio. `cpurc` starts
-`mntgen`, `cs`, `dns` and `listen`. Under `rc`, `webfs` and `hget` fetch http and https URLs,
-and the `plumber` works. An announce on all addresses listens on
-loopback only, unless the server runs with `-A`.
-
-`rfork(RFMEM)` shares data, bss and heap through a memfd, so libthread
-programs run. `rendezvous` goes through the server, and `semacquire`
-and `semrelease` use Linux futexes.
+p9emu runs 9front amd64 programs on Linux. It runs the a.out natively
+at the addresses that the 9front kernel uses. Each system call goes to
+a Plan 9 kernel, and that kernel runs in a Linux process. rc, rio,
+acme, mk and the compilers work, and a 9front terminal can boot.
 
 This is a prototype.
 
+## Requirements
+
+- Linux 6.17 or later, for `PR_SYS_DISPATCH_INCLUSIVE_ON`.
+- An amd64 CPU.
+- meson, ninja, a C compiler, and SDL2.
+- 7z (p7zip) and a 9front amd64 ISO, to make a root.
+
+## Build
+
 ```sh
+meson setup build
+meson compile -C build
+meson install -C build    # optional
+```
+
+The programs are `build/src/p9emu` and `build/server/p9emu-server`.
+The commands below use `p9emu`; from the build tree, use
+`build/src/p9emu`.
+
+## Make a root from an ISO
+
+p9emu reads the 9front tree from a host directory: the root. The
+default root is `~/.local/share/p9emu/root`.
+
+1. Get the latest amd64 ISO from <https://9front.org/iso/> and
+   decompress it:
+
+   ```sh
+   gunzip 9front-*.amd64.iso.gz
+   ```
+
+2. Install the root with `mkroot.sh` from the source tree. The last
+   argument is a file in `/adm/timezone`, such as `US_Pacific`, `GMT`
+   or `CET`. The default is `US_Eastern`.
+
+   ```sh
+   P9EMU=build/src/p9emu P9EMU_SERVER=build/server/p9emu-server \
+     ./mkroot.sh 9front-*.amd64.iso ~/.local/share/p9emu/root US_Pacific
+   ```
+
+   The root must not exist. mkroot.sh extracts a small bootstrap with
+   7z. Then it runs 9front's `9660srv` and `disk/mkfs` under p9emu, and
+   they copy the full distribution with `allproto`, as the 9front
+   installer does. The copy takes about 15 seconds and 500 MB.
+
+3. Check the root:
+
+   ```sh
+   p9emu rc -c 'echo hello from $sysname; ls /mnt/term'
+   ```
+
+Your Plan 9 user name is your Linux user name. The first
+`p9emu -b terminal` runs 9front's `newuser`, which makes a profile in
+`/usr/$user/lib` that starts rio.
+
+## Run
+
+```sh
+p9emu rc                  # an rc shell
+p9emu -b terminal         # boot a terminal: termrc, then rio
+p9emu -b cpu              # boot a cpu server: cpurc, then rc
+p9emu -k                  # stop the server
+```
+
+The full usage:
+
+```
 p9emu [-t] [-s socket] program [arg ...]
 p9emu [-t] [-s socket] -b terminal|cpu [arg ...]
 p9emu [-s socket] -k
 p9emu-server [-Ae] [-l lib] [-r root] [-s socket]
 ```
 
-If no server listens, `p9emu` starts one with `-e`, which makes the
-server exit two seconds after its last client is gone. Its log is the
-socket path with `.log`. `p9emu -k` stops the server. One server runs
-for each socket.
+- `program` is a path in the Plan 9 namespace. A name without a
+  slash is in `/bin`.
+- `-b` boots as 9front does for `service=terminal` or `service=cpu`.
+- `-t` writes each system call and its result to standard error.
+- `-k` stops the server.
 
-`root` is a host directory with a 9front tree (default `$P9EMU_ROOT`,
-`$XDG_DATA_HOME/p9emu/root`, or `~/.local/share/p9emu/root`); the server
-binds it on `/` and `/root`, as 9front does, and the host root on
-`/mnt/term`, as drawterm does. `lib/bin`, with
-`p9emuboot`, goes after `/bin` (default the installed `share/p9emu`, or
-the source tree's `rc` for a server in the build tree). The socket is
-`$P9EMU_SOCK`, `$XDG_RUNTIME_DIR/p9emu.sock`, or
-`/tmp/p9emu-UID/p9emu.sock`. `$P9EMU_SERVER` names the server binary;
-by default it is next to `p9emu`, or in the build tree.
+The first `p9emu` starts the server. The server stops 2 seconds after
+its last client exits. Its log is the socket path with `.log`, for
+example `$XDG_RUNTIME_DIR/p9emu.sock.log`.
 
-`program` is a path in the server's namespace: a name without a slash
-is in `/bin`, as `p9emu rc`. A host path works too. `-t` writes each
-syscall and its result to standard error.
+### Files
 
-## Build
+| Path | Contents |
+|---|---|
+| `/`, `/root` | the root, as 9front's `/root` |
+| `/mnt/term` | the host's `/`, as drawterm |
+| `/tmp` | `/usr/$user/tmp` in the root |
+
+Access to host files uses your Linux permissions.
+
+### Windows
+
+The processes that come from one `p9emu` command are a session. A
+session gets one SDL window when a process first opens `#i` (draw),
+`#m` (mouse) or `#b` (keyboard), as a 9front machine has one screen.
+
+- `p9emu -b terminal` opens a window with rio. Programs in rio draw in
+  rio.
+- A program that you run alone draws in its own window, and reads the
+  keys of that window from `/dev/cons`:
+
+  ```sh
+  p9emu rc -c "bind -a '#i' /dev; bind -a '#m' /dev; bind -a '#b' /dev; exec acme"
+  ```
+
+- To start a program in a running rio, write to rio's `wctl`. rio
+  posts its file server as `/srv/rio.$user.$pid`:
+
+  ```
+  % mount -b /srv/rio.$user.123 /tmp none
+  % echo new -r 100 100 600 400 games/catclock >> /tmp/wctl
+  ```
+
+Set `SDL_VIDEODRIVER` to choose the SDL driver, such as `dummy` for no
+window.
+
+### Notes and stopping
+
+- Del in a rio window sends the note `interrupt`, as on 9front.
+- ^C in the Linux terminal sends `interrupt` to the foreground note
+  group. `rfork(RFNOTEG)` makes a new Linux process group.
+- ^C in the terminal of `p9emu -b` stops all processes of the session.
+- If you close the window, all processes of its session stop.
+
+### Environment
+
+| Variable | Use | Default |
+|---|---|---|
+| `P9EMU_ROOT` | the root | `$XDG_DATA_HOME/p9emu/root`, or `~/.local/share/p9emu/root` |
+| `P9EMU_SOCK` | the server socket | `$XDG_RUNTIME_DIR/p9emu.sock`, or `/tmp/p9emu-UID/p9emu.sock` |
+| `P9EMU_SERVER` | the server program | `p9emu-server` next to `p9emu`, or in the build tree |
+
+One server runs for each socket. Each server has its own namespace,
+`/srv` and processes.
+
+## How it works
+
+Linux syscall user dispatch sends each system call from the Plan 9 text
+to a SIGSYS handler in the client, `p9emu`. The client runs some calls
+itself. It sends the others to `p9emu-server`, which runs the Plan 9
+kernel file code on host threads: chan.c, pgrp.c, sysfile.c, devmnt.c,
+devdraw and others. This code started from drawterm, and most of it
+is now 9front's. One client connection is one Plan 9 process. See
+[docs/design.md](docs/design.md) and [docs/wire.md](docs/wire.md).
+
+- `rfork(RFPROC)` forks the Linux process. The child gets its own
+  connection.
+- `rfork(RFMEM)` shares data, bss and heap through a memfd, so
+  libthread programs run.
+- `exec` finds the file in the namespace. The client loads the new
+  image in the same Linux process.
+- Notes work as on 9front: `notify`, `noted`, `alarm`, and the notes
+  that the kernel posts. A fault in Plan 9 code is a `sys: trap` note.
+- `rendezvous` goes through the server. `semacquire` and `semrelease`
+  use Linux futexes.
+
+The server has these devices:
+
+| Device | Contents |
+|---|---|
+| `#U` | host files |
+| `#c`, `#e`, `#s`, `#d`, `#p`, `#\|` | cons, env, srv, dup, proc, pipe |
+| `#I`, `#a` | host sockets; TLS |
+| `#M`, `#L` | mount driver; host fds |
+| `#i`, `#m`, `#b` | draw, mouse and keyboard, on an SDL2 window |
+| `#S` | empty |
+
+The server posts the root as `/srv/boot`, so `auth/newns` makes the
+namespace from 9front's `/lib/namespace`. `p9emuboot` does the last
+part of 9front's bootrc: it starts factotum, and kbdfs for a terminal,
+then runs `init`. An announce on all addresses listens on loopback
+only, unless the server runs with `-A`.
+
+## Development
+
+The `run-*` tests need a root, and skip without one:
 
 ```sh
 meson setup build -Dp9root=$HOME/.local/share/p9emu/root
-meson compile -C build
 meson test -C build
 ```
 
-To boot 9front's `cpurc` and get an `rc` prompt, or `termrc` and a
-terminal with rio, as 9front's `service` does:
-
-```sh
-p9emu -b cpu
-p9emu -b terminal
-```
-
-Each `p9emu` started from Linux, with all the processes that descend
-from it, gets one window when it first attaches `#i`, `#m` or `#b`. So
-`p9emu -b terminal` and a second `p9emu -b terminal` open two windows,
-and programs in rio draw in rio. Closing the window ends every process
-of that session, as a 9front machine powers off. In the terminal that
-runs `p9emu -b`, ^C does the same; the console is the window. Otherwise
-^C is the note `interrupt` for the foreground note group: a process
-that makes a new note group with `rfork(RFNOTEG)` gets a new Linux
-process group. Del in a rio window sends `interrupt`, as on 9front.
-Until then the server needs no display. Set `SDL_VIDEODRIVER` to choose the SDL driver, such
-as `dummy` for no window.
-
-The `run-*` tests need a 9front root in `p9root`, and skip without one.
-`mkroot.sh` installs one from a 9front ISO as 9front's installer does:
-9front's 9660srv and `disk/mkfs` copy the whole distribution with
-`allproto`. It needs 7z for a small bootstrap.
-
-```sh
-P9EMU=build/src/p9emu P9EMU_SERVER=build/server/p9emu-server \
-  ./mkroot.sh 9front.amd64.iso ~/.local/share/p9emu/root US_Pacific
-```
-
-As on 9front, `#/` has the mount points and the root tree goes after
-it, and `/tmp` is the user's `/usr/$user/tmp`.
-
-ASan + UBSan:
+ASan and UBSan:
 
 ```sh
 meson setup build-asan \
@@ -131,10 +206,10 @@ meson setup build-asan \
 meson test -C build-asan
 ```
 
-`./coverage.sh` writes a coverage report, and `./fuzz.sh aout` runs AFL++
+`./coverage.sh` writes a coverage report. `./fuzz.sh aout` runs AFL++
 on the a.out header parser.
 
-## Layout
+### Layout
 
 | File | Contents |
 |---|---|
@@ -145,5 +220,7 @@ on the a.out header parser.
 | `lib/remote.c`, `lib/sock.c` | connection to the server |
 | `lib/wire.h`, `lib/p9sys.h` | message format; Plan 9 syscall numbers and flags |
 | `src/main.c` | client command line |
-| `server/` | server: the kernel, boot namespace, one thread for each connection |
+| `server/` | the kernel, the boot namespace, one thread for each connection |
+| `rc/bin/p9emuboot` | the end of 9front's bootrc |
+| `mkroot.sh` | install a root from a 9front ISO |
 | `third_party/drawterm/` | unchanged drawterm, for libc, libsec, libdraw and libip (MIT) |
