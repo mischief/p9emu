@@ -130,16 +130,20 @@ if(0) iprint("-> %F\n", t);
 	exportqput(data, convS2M(t, data, messagesize));
 }
 
+/* The slaves look up fids while the main loop adds and frees them. */
+static Lock fidlk;
+
 Fid *
 getfid(int nr)
 {
 	Fid *f;
 
+	lock(&fidlk);
 	for(f = fidhash(nr); f; f = f->next)
 		if(f->nr == nr)
-			return f;
-
-	return 0;
+			break;
+	unlock(&fidlk);
+	return f;
 }
 
 int
@@ -148,6 +152,7 @@ freefid(int nr)
 	Fid *f, **l;
 	char buf[128];
 
+	lock(&fidlk);
 	l = &fidhash(nr);
 	for(f = *l; f; f = f->next) {
 		if(f->nr == nr) {
@@ -163,12 +168,13 @@ freefid(int nr)
 			*l = f->next;
 			f->next = fidfree;
 			fidfree = f;
+			unlock(&fidlk);
 			return 1;
 		}
 		l = &f->next;
 	}
-
-	return 0;	
+	unlock(&fidlk);
+	return 0;
 }
 
 Fid *
@@ -177,10 +183,13 @@ newfid(int nr)
 	Fid *new, **l;
 	int i;
 
+	lock(&fidlk);
 	l = &fidhash(nr);
 	for(new = *l; new; new = new->next)
-		if(new->nr == nr)
+		if(new->nr == nr){
+			unlock(&fidlk);
 			return 0;
+		}
 
 	if(fidfree == 0) {
 		fidfree = emallocz(sizeof(Fid) * Fidchunk);
@@ -200,8 +209,8 @@ newfid(int nr)
 	new->nr = nr;
 	new->fid = -1;
 	new->mid = 0;
-
-	return new;	
+	unlock(&fidlk);
+	return new;
 }
 
 Fsrpc *
