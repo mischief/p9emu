@@ -90,6 +90,12 @@ also serves the root tree as `/srv/boot`, with drawterm's exportfs in a
 kernel process. So Plan 9's `newns` (libauth) can build the namespace
 from `/lib/namespace`, and `init` can run `termrc` or `cpurc`.
 
+The screen is drawterm's devdraw, devmouse and devkbd on an SDL2 window.
+One kernel process owns SDL. Other threads mark the changed part of the
+screen, or send it a request as an SDL user event. `#b/kbd` gives key
+events, as 9front's `#b`, so 9front's kbdfs makes `/dev/kbd` and
+`/dev/cons` for rio.
+
 The root file tree is a host directory with the 9front layout, for
 example a copy of the 9front ISO or a directory such as
 `~/.local/share/p9emu/root`.

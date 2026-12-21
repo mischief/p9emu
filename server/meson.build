@@ -8,17 +8,17 @@ srv_opts = ['c_std=gnu11', 'warning_level=1', 'werror=true']
 
 # Changed copies of drawterm and 9front files build with drawterm's flags.
 dt_kern = static_library('dtkern', dt_kern_src, 'devcons.c', 'devdup.c', 'devenv.c',
-  'devfs.c', 'devip-posix.c', 'devlfd.c', 'devroot.c', 'devsrv.c', 'stub.c',
+  'devfs.c', 'devip-posix.c', 'devlfd.c', 'devmouse.c', 'devroot.c', 'devsrv.c', 'stub.c',
   include_directories: dt_inc,
   c_args: dt_args,
   override_options: dt_opts,
 )
 
-p9emu_server = executable('p9emu-server', 'main.c', 'conn.c', 'devproc.c', 'devsd.c', 'devtab.c', 'host.c', 'note.c', 'proc.c',
+p9emu_server = executable('p9emu-server', 'main.c', 'conn.c', 'devproc.c', 'devsd.c', 'gui-sdl.c', 'devtab.c', 'host.c', 'note.c', 'proc.c',
   include_directories: [p9emu_inc, dt_inc],
   c_args: srv_args + ['-DP9EMU_LIB="' + (get_option('prefix') / get_option('datadir') / 'p9emu') + '"'],
   override_options: srv_opts,
-  link_with: [dt_kern, dt_libip, dt_libsec, dt_libc, libp9emu],
-  dependencies: [dependency('threads')],
+  link_with: [dt_kern, dt_libip, dt_libsec, dt_libdraw, dt_libc, libp9emu],
+  dependencies: [dependency('threads'), dependency('sdl2')],
   install: true,
 )

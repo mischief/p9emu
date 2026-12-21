@@ -31,10 +31,19 @@ dt_libsec = static_library('dtsec',
   override_options: dt_opts,
 )
 
+# Drawing for devdraw.
+dt_libdraw = static_library('dtdraw',
+  run_command('sh', '-c', 'ls libdraw/*.c libmemdraw/*.c libmemlayer/*.c', check: true).stdout().strip().split('\n'),
+  include_directories: dt_inc,
+  c_args: dt_args,
+  override_options: dt_opts,
+)
+
 dt_kern_src = files(
   'kern/alloc.c', 'kern/allocb.c', 'kern/chan.c', 'kern/data.c', 'kern/dev.c',
   'kern/devip.c',
-  'kern/devmnt.c', 'kern/devpipe.c', 'kern/devtls.c',
+  'kern/devdraw.c', 'kern/devkbd.c', 'kern/devmnt.c',
+  'kern/devpipe.c', 'kern/devtls.c',
   'kern/error.c', 'kern/parse.c', 'kern/pgrp.c', 'kern/posix.c',
   'kern/procinit.c', 'kern/qio.c', 'kern/qlock.c', 'kern/rendez.c',
   'kern/rwlock.c', 'kern/sleep.c', 'kern/sysfile.c',

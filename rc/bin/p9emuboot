@@ -1,9 +1,19 @@
 #!/bin/rc
-# The end of 9front's bootrc: start factotum, then run init with
-# termrc (service=terminal) or cpurc (service=cpu).
+# The end of 9front's bootrc: start factotum, and for a terminal kbdfs,
+# then run init with termrc (service=terminal) or cpurc (service=cpu).
 rfork e
 if(! test -e /srv/factotum)
 	auth/factotum -n -sfactotum
+if(~ $service terminal){
+	# kbdfs makes /dev/kbd and /dev/cons from the keys of the window.
+	if(! test -e /srv/cons)
+		@{rfork n; bind -a '#b' /dev; bind -a '#m' /dev; aux/kbdfs -q -s cons}
+	# A new user gets 9front's profile, which starts rio.
+	if(! test -f /usr/$user/lib/profile){
+		mkdir -p /usr/$user
+		/sys/lib/newuser >/dev/null >[2=1]
+	}
+}
 if(~ $#init 0){
 	init=(/$cputype/init -t)
 	if(~ $service cpu)

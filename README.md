@@ -32,14 +32,16 @@ message names the process, as in 9front.
 
 The server has these devices: `#U` (host files), `#c`, `#e`, `#|`,
 `#I` (host sockets), `#a` (TLS), `#M`, `#L` (host fds), `#s` (`/srv`),
-`#d` (`/fd`), `#p` (`/proc`), and an empty `#S`. `#s` and `#d` come from 9front. `#p`
+`#d` (`/fd`), `#p` (`/proc`), an empty `#S`, and `#i` (draw), `#m`
+(mouse) and `#b` (keyboard) on an SDL2 window. `#s` and `#d` come from 9front. `#p`
 has `args`, `ctl` (`kill`), `fd`, `note`, `notepg`, `noteid`, `ns` and
 `status`, so `ps`, `kill`, `slay` and `ns` work.
 
 The server posts the root tree as `/srv/boot`, a 9P server, so
 `auth/newns` builds the namespace from 9front's `/lib/namespace`.
 `p9emuboot` does the last part of 9front's bootrc: it starts factotum,
-then runs `init`, which runs `cpurc` or `termrc`. `cpurc` starts
+and for a terminal kbdfs, then runs `init`, which runs `cpurc` or
+`termrc`. A new user gets 9front's `newuser` profile, which starts rio. `cpurc` starts
 `mntgen`, `cs`, `dns` and `listen`. Under `rc`, `webfs` and `hget` fetch http and https URLs,
 and the `plumber` works. An announce on all addresses listens on
 loopback only, unless the server runs with `-A`.
@@ -69,11 +71,16 @@ meson compile -C build
 meson test -C build
 ```
 
-To boot 9front's `cpurc` and get an `rc` prompt:
+To boot 9front's `cpurc` and get an `rc` prompt, or a terminal with rio:
 
 ```sh
 p9emu $root/amd64/bin/rc -c 'service=cpu p9emuboot'
+p9emu $root/amd64/bin/rc -c p9emuboot
 ```
+
+The window opens on the first attach of `#i`; until then the server
+needs no display. Set `SDL_VIDEODRIVER` to choose the SDL driver, such
+as `dummy` for no window.
 
 The `run-*` tests need a 9front root in `p9root`, and skip without one.
 To make one from a 9front ISO:

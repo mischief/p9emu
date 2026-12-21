@@ -6,7 +6,7 @@ case_=$1 emu=$2 srv=$3 root=${4:-${P9EMU_ROOT:-}}
 bin=$root/amd64/bin
 tmp=$(mktemp -d) || exit 1
 sock=$tmp/sock
-"$srv" -l "$(dirname "$0")/../rc" -r "$root" -s "$sock" > "$tmp/server.log" 2>&1 &
+SDL_VIDEODRIVER=dummy "$srv" -l "$(dirname "$0")/../rc" -r "$root" -s "$sock" > "$tmp/server.log" 2>&1 &
 spid=$!
 trap 'kill $spid 2>/dev/null; rm -rf "$tmp"' EXIT
 
@@ -136,6 +136,14 @@ threads)
 	cp "$(dirname "$0")/p9/threads.c" "$tmp/threads.c" || exit 1
 	out=$(run "$bin/rc" -c "cd /root$tmp && 6c threads.c && 6l -o threads threads.6 && ./threads") || exit 1
 	[ "$(echo $out)" = "counter 4000 pids differ 1 child 1 [] private 1" ] || { echo "$out"; exit 1; }
+	;;
+draw)
+	# devdraw on SDL's dummy screen: draw, read back, and mouse input.
+	cp "$(dirname "$0")/p9/draw.c" "$tmp/draw.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /root$tmp && 6c draw.c && 6l -o draw draw.6 &&
+		bind -a '#i' /dev && bind -a '#m' /dev && ./draw &&
+		<>/dev/mouse {echo -n 'A 30 40 1' >/dev/mousein; read -c 37}") || exit 1
+	case $(echo $out) in "x8r8g8b8 1024 768 ff0000 m 30 40 1") ;; *) echo "$out"; exit 1 ;; esac
 	;;
 srv)
 	# An fd posted in /srv opens from another process.

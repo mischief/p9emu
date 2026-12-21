@@ -29,20 +29,6 @@ latin1(Rune *k, int n)
 	return -1;
 }
 
-/* No GUI clipboard: /dev/snarf reads as empty and drops writes. */
-char*
-clipread(void)
-{
-	return nil;
-}
-
-int
-clipwrite(char *buf)
-{
-	USED(buf);
-	return 0;
-}
-
 /*
  * drawterm reads the return address next to the argument, which ASan
  * reports. Callers use the value only to tag locks and allocations.
