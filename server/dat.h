@@ -559,6 +559,7 @@ enum
 #define DEVDOTDOT -1
 
 extern Proc	*_getproc(void);
+extern Proc	*_tryproc(void);
 extern void	_setproc(Proc*);
 #define	up	(_getproc())
 

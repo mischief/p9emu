@@ -116,8 +116,9 @@ boot-int)
 	[ -n "$pid" ] || { echo "no init"; exit 1; }
 	kill -INT "$pid"
 	sleep 1
-	n=$(run "$bin/rc" -c 'ps' | grep -cv ' ps$')
-	[ "$n" = 0 ] || { run "$bin/rc" -c ps; exit 1; }
+	out=$(run "$bin/rc" -c 'ps') || { echo "server died"; exit 1; }
+	n=$(echo "$out" | grep -cv ' ps$')
+	[ "$n" = 0 ] || { echo "$out"; exit 1; }
 	;;
 root-mtpt)
 	# An empty mount point of #/ reads as an empty directory.

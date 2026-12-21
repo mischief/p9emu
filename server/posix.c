@@ -44,6 +44,13 @@ _getproc(void)
 	return v;
 }
 
+/* up, or nil on a thread that is not a process, such as a note thread. */
+Proc*
+_tryproc(void)
+{
+	return pthread_getspecific(prdakey);
+}
+
 void
 _setproc(Proc *p)
 {
