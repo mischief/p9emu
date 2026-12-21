@@ -21,7 +21,6 @@ struct Wq {
 /* A client connection: one Plan 9 process. Its Proc.arg points here. */
 struct Conn {
 	int fd;
-	Egrp *egrp;
 
 	/* The note socket, and its thread that reads interrupt requests. */
 	int notefd;
@@ -39,8 +38,6 @@ struct Conn {
 
 	/* For devproc, under its lock. */
 	Conn *tabnext;
-	char *args;	/* quoted argv from exec */
-	ulong noteid;
 	uchar *in;
 	uchar *out;
 	Proc *proc;
@@ -75,12 +72,6 @@ void serve(int lfd);
 void startconn(Conn *c);
 Conn *newconn(int fd);
 int syserr(void);
-
-/* devenv.c */
-extern Egrp *bootegrp;
-Egrp *curegrp(void);
-Egrp *newegrp(void);
-void envset(Egrp *eg, char *name, char *val);
 
 /* note.c */
 int notestart(Conn *c, int fd);

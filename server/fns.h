@@ -249,6 +249,11 @@ void		tsleep(Rendez*, int (*)(void*), void*, ulong);
 void		forceclosefgrp(void);
 void		resrcwait(char*);
 int		nrand(int);
+ulong		msize(void*);
+void		ksetenv(char*, char*, int);
+void		envcpy(Egrp*, Egrp*);
+void		closeegrp(Egrp*);
+Egrp*		newegrp(void);
 #define	evenaddr(a)
 
 /* the mount cache: cache.c */

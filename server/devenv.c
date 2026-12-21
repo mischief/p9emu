@@ -1,66 +1,102 @@
-// SPDX-License-Identifier: MIT
-/*
- * drawterm kern/devenv.c, with one environment group for each process
- * instead of the host environment.
- */
+/* 9front sys/src/9/port/devenv.c, built against drawterm's kernel. */
 #include	"u.h"
 #include	"lib.h"
 #include	"dat.h"
 #include	"fns.h"
 #include	"error.h"
-#include	"server.h"
 
-/* One value can be as large as in 9front. */
 enum
 {
-	Maxvalsize = 512*1024,
+	Maxenvsize = 1*MB,
+	Maxvalsize = Maxenvsize/2,
+
+	DELTAENV = 32,
 };
 
 static Egrp	*envgrp(Chan *c);
-static int	envwriteable(Chan *c);
+static int	envwritable(Chan *c);
+
+static Egrp	confegrp;	/* global environment group containing the kernel configuration */
+
+#define PATH(p,i)	((uvlong)(p) << 32 | (i))
+#define QID(quidpath)	((uint)(quidpath) & 0x7FFFFFFF)
 
 static Evalue*
-envlookup(Egrp *eg, char *name, ulong qidpath)
+envindex(Egrp *eg, uvlong qidpath)
 {
 	Evalue *e;
 	int i;
 
-	for(i=0; i<eg->nent; i++){
-		e = eg->ent[i];
-		if(e->qid.path == qidpath || (name && e->name[0]==name[0] && strcmp(e->name, name) == 0))
-			return e;
+	i = QID(qidpath);
+	if(i >= eg->nent)
+		return nil;
+	e = eg->ent[i];
+	if(e != nil && e->path != qidpath)
+		return nil;
+	return e;
+}
+
+static Evalue**
+envhash(Egrp *eg, char *name)
+{
+	uint c, h = 0;
+	while(c = *name++)
+		h = h*131 + c;
+	return &eg->hash[h % ENVHASH];
+}
+
+static Evalue*
+lookupname(Evalue *e, char *name)
+{
+	while(e != nil){
+		if(strcmp(e->name, name) == 0)
+			break;
+		e = e->hash;
 	}
-	return nil;
+	return e;
 }
 
 static int
-envgen(Chan *c, char *name, Dirtab *_1, int _2, int s, Dir *dp)
+envgen(Chan *c, char *name, Dirtab*, int, int s, Dir *dp)
 {
 	Egrp *eg;
 	Evalue *e;
-
-	if(s == DEVDOTDOT){
-		devdir(c, c->qid, "#e", 0, eve, DMDIR|0775, dp);
-		return 1;
-	}
+	Qid q;
 
 	eg = envgrp(c);
-	rlock(&eg->lk);
-	e = 0;
-	if(name)
-		e = envlookup(eg, name, -1);
-	else if(s < eg->nent)
+	if(s == DEVDOTDOT){
+		c->qid.vers = eg->vers;
+		devdir(c, c->qid, "#e", 0, eve, 0775, dp);
+		return 1;
+	}
+	rlock(eg);
+	if((c->qid.type & QTDIR) == 0) {
+		e = envindex(eg, c->qid.path);
+		if(e == nil)
+			goto Notfound;
+	} else if(name != nil) {
+		if(strlen(name) >= sizeof(up->genbuf))
+			goto Notfound;
+		e = lookupname(*envhash(eg, name), name);
+		if(e == nil)
+			goto Notfound;
+	} else if(s < eg->nent) {
 		e = eg->ent[s];
-
-	if(e == 0) {
-		runlock(&eg->lk);
+		if(e == nil) {
+			runlock(eg);
+			return 0;	/* deleted, try next */
+		}
+	} else {
+Notfound:
+		runlock(eg);
 		return -1;
 	}
-
 	/* make sure name string continues to exist after we release lock */
-	kstrcpy(up->genbuf, e->name, sizeof up->genbuf);
-	devdir(c, e->qid, up->genbuf, e->len, eve, 0666, dp);
-	runlock(&eg->lk);
+	kstrcpy(up->genbuf, e->name, sizeof(up->genbuf));
+	mkqid(&q, e->path, e->vers, QTFILE);
+	devdir(c, q, up->genbuf, e->len, eve,
+		eg == &confegrp || eg != up->egrp ? 0664: 0666, dp);
+	runlock(eg);
 	return 1;
 }
 
@@ -68,27 +104,50 @@ static Chan*
 envattach(char *spec)
 {
 	Chan *c;
+	Egrp *egrp = nil;
 
-	if(spec && *spec) {
-		error(Ebadarg);
+	if(spec != nil && *spec != '\0') {
+		if(strcmp(spec, "c") != 0)
+			error(Ebadarg);
+		egrp = &confegrp;
 	}
+
 	c = devattach('e', spec);
-	c->aux = nil;
+	c->aux = egrp;
 	return c;
 }
 
 static Walkqid*
 envwalk(Chan *c, Chan *nc, char **name, int nname)
 {
-	return devwalk(c, nc, name, nname, 0, 0, envgen);
+	return devwalk(c, nc, name, nname, nil, 0, envgen);
 }
 
 static int
 envstat(Chan *c, uchar *db, int n)
 {
-	if(c->qid.type & QTDIR)
-		c->qid.vers = envgrp(c)->vers;
-	return devstat(c, db, n, 0, 0, envgen);
+	return devstat(c, db, n, nil, 0, envgen);
+}
+
+static void*
+envrealloc(Egrp *eg, void *old, int newsize)
+{
+	int oldsize = old != nil ? msize(old) : 0;
+	void *new;
+
+	if(newsize == 0){
+		eg->alloc -= oldsize;
+		free(old);
+		return nil;
+	}
+	if(newsize < 0 || eg != &confegrp && (eg->alloc + newsize) - oldsize > Maxenvsize)
+		error(Enomem);
+	new = realloc(old, newsize);
+	if(new == nil)
+		error(Enomem);
+	eg->alloc += msize(new) - oldsize;
+	setmalloctag(new, getcallerpc(&eg));
+	return new;
 }
 
 static Chan*
@@ -96,7 +155,6 @@ envopen(Chan *c, int omode)
 {
 	Egrp *eg;
 	Evalue *e;
-	int trunc;
 
 	eg = envgrp(c);
 	if(c->qid.type & QTDIR) {
@@ -104,83 +162,93 @@ envopen(Chan *c, int omode)
 			error(Eperm);
 	}
 	else {
-		trunc = omode & OTRUNC;
-		if(omode != OREAD && !envwriteable(c))
+		int trunc = omode & OTRUNC;
+		if(omode != OREAD && !envwritable(c))
 			error(Eperm);
 		if(trunc)
-			wlock(&eg->lk);
+			wlock(eg);
 		else
-			rlock(&eg->lk);
-		e = envlookup(eg, nil, c->qid.path);
-		if(e == 0) {
+			rlock(eg);
+		e = envindex(eg, c->qid.path);
+		if(e == nil) {
 			if(trunc)
-				wunlock(&eg->lk);
+				wunlock(eg);
 			else
-				runlock(&eg->lk);
+				runlock(eg);
 			error(Enonexist);
 		}
-		if(trunc && e->value) {
-			e->qid.vers++;
-			free(e->value);
-			e->value = 0;
+		if(trunc && e->len > 0) {
+			e->value = envrealloc(eg, e->value, 0);	/* free */
 			e->len = 0;
+			e->vers++;
 		}
+		c->qid.vers = e->vers;
 		if(trunc)
-			wunlock(&eg->lk);
+			wunlock(eg);
 		else
-			runlock(&eg->lk);
+			runlock(eg);
 	}
 	c->mode = openmode(omode);
-	c->flag |= COPEN;
+	incref(eg);
+	c->aux = eg;
 	c->offset = 0;
+	c->flag |= COPEN;
 	return c;
 }
 
 static Chan*
-envcreate(Chan *c, char *name, int omode, ulong _)
+envcreate(Chan *c, char *name, int omode, ulong)
 {
 	Egrp *eg;
-	Evalue *e;
-	Evalue **ent;
+	Evalue *e, **h;
+	int n, i;
 
-	if(c->qid.type != QTDIR)
+	if(c->qid.type != QTDIR || !envwritable(c))
 		error(Eperm);
-	if(strlen(name) >= sizeof up->genbuf)
-		error("name too long");			/* protect envgen */
+
+	n = strlen(name)+1;
+	if(n > sizeof(up->genbuf))
+		error(Etoolong);
 
 	omode = openmode(omode);
 	eg = envgrp(c);
-
-	wlock(&eg->lk);
+	wlock(eg);
 	if(waserror()) {
-		wunlock(&eg->lk);
+		wunlock(eg);
 		nexterror();
 	}
 
-	if(envlookup(eg, name, -1))
+	h = envhash(eg, name);
+	if(lookupname(*h, name) != nil)
 		error(Eexist);
 
-	e = smalloc(sizeof(Evalue));
-	e->name = smalloc(strlen(name)+1);
-	strcpy(e->name, name);
+	for(i = eg->low; i < eg->nent; i++)
+		if(eg->ent[i] == nil)
+			break;
 
-	if(eg->nent == eg->ment){
-		eg->ment += 32;
-		ent = smalloc(sizeof(eg->ent[0])*eg->ment);
-		if(eg->nent)
-			memmove(ent, eg->ent, sizeof(eg->ent[0])*eg->nent);
-		free(eg->ent);
-		eg->ent = ent;
+	if(i >= eg->nent){
+		if((eg->nent % DELTAENV) == 0)
+			eg->ent = envrealloc(eg, eg->ent, (eg->nent+DELTAENV) * sizeof(Evalue*));
+		i = eg->nent++;
+		eg->ent[i] = nil;
+		eg->low = i;
 	}
-	e->qid.path = ++eg->path;
-	e->qid.vers = 0;
+
+	e = envrealloc(eg, nil, sizeof(Evalue)+n);
+	memmove(e->name, name, n);
+	e->value = nil;
+	e->len = 0;
+	e->vers = 0;
+	e->path = PATH(++eg->path, i);
+	e->hash = *h, *h = e;
+	eg->ent[i] = e;
+	eg->low = i+1;
 	eg->vers++;
-	eg->ent[eg->nent++] = e;
-	c->qid = e->qid;
-
-	wunlock(&eg->lk);
+	mkqid(&c->qid, e->path, e->vers, QTFILE);
+	wunlock(eg);
 	poperror();
-
+	incref(eg);
+	c->aux = eg;
 	c->offset = 0;
 	c->mode = omode;
 	c->flag |= COPEN;
@@ -190,44 +258,55 @@ envcreate(Chan *c, char *name, int omode, ulong _)
 static void
 envremove(Chan *c)
 {
-	int i;
 	Egrp *eg;
-	Evalue *e;
+	Evalue *e, **h;
+	int i;
 
-	if(c->qid.type & QTDIR)
+	if(c->qid.type & QTDIR || !envwritable(c))
 		error(Eperm);
 
 	eg = envgrp(c);
-	wlock(&eg->lk);
-	e = 0;
-	for(i=0; i<eg->nent; i++){
-		if(eg->ent[i]->qid.path == c->qid.path){
-			e = eg->ent[i];
-			eg->nent--;
-			eg->ent[i] = eg->ent[eg->nent];
-			eg->vers++;
+	wlock(eg);
+	e = envindex(eg, c->qid.path);
+	if(e == nil){
+		wunlock(eg);
+		error(Enonexist);
+	}
+	for(h = envhash(eg, e->name); *h != nil; h = &(*h)->hash){
+		if(*h == e){
+			*h = e->hash;
 			break;
 		}
 	}
-	wunlock(&eg->lk);
-	if(e == 0)
-		error(Enonexist);
-	free(e->name);
-	if(e->value)
-		free(e->value);
-	free(e);
+	i = QID(c->qid.path);
+	eg->ent[i] = nil;
+	if(i < eg->low)
+		eg->low = i;
+	eg->vers++;
+
+	/* free */
+	envrealloc(eg, e->value, 0);
+	envrealloc(eg, e, 0);
+
+	wunlock(eg);
 }
 
 static void
 envclose(Chan *c)
 {
-	/*
-	 * cclose can't fail, so errors from remove will be ignored.
-	 * since permissions aren't checked,
-	 * envremove can't not remove it if its there.
-	 */
-	if(c->flag & CRCLOSE)
-		envremove(c);
+	if(c->flag & COPEN){
+		/*
+		 * cclose can't fail, so errors from remove will be ignored.
+		 * since permissions aren't checked,
+		 * envremove can't not remove it if its there.
+		 */
+		if(c->flag & CRCLOSE && !waserror()){
+			envremove(c);
+			poperror();
+		}
+		closeegrp((Egrp*)c->aux);
+		c->aux = nil;
+	}
 }
 
 static long
@@ -235,67 +314,63 @@ envread(Chan *c, void *a, long n, vlong off)
 {
 	Egrp *eg;
 	Evalue *e;
-	ulong offset = off;
 
 	if(c->qid.type & QTDIR)
-		return devdirread(c, a, n, 0, 0, envgen);
+		return devdirread(c, a, n, nil, 0, envgen);
 
 	eg = envgrp(c);
-	rlock(&eg->lk);
-	e = envlookup(eg, nil, c->qid.path);
-	if(e == 0) {
-		runlock(&eg->lk);
-		error(Enonexist);
+	rlock(eg);
+	if(waserror()){
+		runlock(eg);
+		nexterror();
 	}
-
-	if(offset > e->len)	/* protects against overflow converting vlong to ulong */
+	e = envindex(eg, c->qid.path);
+	if(e == nil)
+		error(Enonexist);
+	if(off >= e->len)
 		n = 0;
-	else if(offset + n > e->len)
-		n = e->len - offset;
+	else if(off + n > e->len)
+		n = e->len - off;
 	if(n <= 0)
 		n = 0;
 	else
-		memmove(a, e->value+offset, n);
-	runlock(&eg->lk);
+		memmove(a, e->value+off, n);
+	runlock(eg);
+	poperror();
 	return n;
 }
 
 static long
 envwrite(Chan *c, void *a, long n, vlong off)
 {
-	char *s;
-	ulong len;
 	Egrp *eg;
 	Evalue *e;
-	ulong offset = off;
-
-	if(n <= 0)
-		return 0;
-	if(offset > Maxvalsize || n > (Maxvalsize - offset))
-		error(Etoobig);
+	int diff;
 
 	eg = envgrp(c);
-	wlock(&eg->lk);
-	e = envlookup(eg, nil, c->qid.path);
-	if(e == 0) {
-		wunlock(&eg->lk);
+	wlock(eg);
+	if(waserror()){
+		wunlock(eg);
+		nexterror();
+	}
+	e = envindex(eg, c->qid.path);
+	if(e == nil)
 		error(Enonexist);
-	}
-
-	len = offset+n;
-	if(len > e->len) {
-		s = smalloc(len);
-		if(e->value){
-			memmove(s, e->value, e->len);
-			free(e->value);
-		}
-		e->value = s;
-		e->len = len;
-	}
-	memmove(e->value+offset, a, n);
-	e->qid.vers++;
+	if(off > Maxvalsize || n > (Maxvalsize - off))
+		error(Etoobig);
+	diff = (off+n) - e->len;
+	if(diff > 0)
+		e->value = envrealloc(eg, e->value, e->len+diff);
+	else
+		diff = 0;
+	memmove(e->value+off, a, n);	/* might fault */
+	if(off > e->len)
+		memset(e->value+e->len, 0, off-e->len);
+	e->len += diff;
+	e->vers++;
 	eg->vers++;
-	wunlock(&eg->lk);
+	wunlock(eg);
+	poperror();
 	return n;
 }
 
@@ -320,114 +395,152 @@ Dev envdevtab = {
 	devwstat,
 };
 
-void
-envcpy(Egrp *to, Egrp *from)
-{
-	int i;
-	Evalue *ne, *e;
-
-	rlock(&from->lk);
-	to->ment = (from->nent+31)&~31;
-	to->ent = smalloc(to->ment*sizeof(to->ent[0]));
-	for(i=0; i<from->nent; i++){
-		e = from->ent[i];
-		ne = smalloc(sizeof(Evalue));
-		ne->name = smalloc(strlen(e->name)+1);
-		strcpy(ne->name, e->name);
-		if(e->value){
-			ne->value = smalloc(e->len);
-			memmove(ne->value, e->value, e->len);
-			ne->len = e->len;
-		}
-		ne->qid.path = ++to->path;
-		to->ent[i] = ne;
-	}
-	to->nent = from->nent;
-	runlock(&from->lk);
-}
-
-void
-closeegrp(Egrp *eg)
-{
-	int i;
-	Evalue *e;
-
-	if(decref(&eg->ref) == 0){
-		for(i=0; i<eg->nent; i++){
-			e = eg->ent[i];
-			free(e->name);
-			if(e->value)
-				free(e->value);
-			free(e);
-		}
-		free(eg->ent);
-		free(eg);
-	}
-}
-
-static Egrp*
-envgrp(Chan *c)
-{
-	USED(c);
-	return curegrp();
-}
-
-static int
-envwriteable(Chan *c)
-{
-	USED(c);
-	return 1;
-}
-
-Egrp *bootegrp;
-
-/* Kernel processes and the boot process use the boot group. */
-Egrp*
-curegrp(void)
-{
-	if(up == nil || up->kp || up->arg == nil)
-		return bootegrp;
-	return ((Conn*)up->arg)->egrp;
-}
-
 Egrp*
 newegrp(void)
 {
 	Egrp *eg;
 
-	eg = smalloc(sizeof(Egrp));
-	eg->ref.ref = 1;
+	eg = malloc(sizeof(Egrp));
+	if(eg == nil)
+		error(Enomem);
+	eg->ref = 1;
 	return eg;
 }
 
-/* Set name to a string value, as a write to /env/name does. */
 void
-envset(Egrp *eg, char *name, char *val)
+envcpy(Egrp *to, Egrp *from)
 {
-	Evalue *e, **ent;
+	Evalue *e, *ne, **h;
+	int i, n;
 
-	wlock(&eg->lk);
-	e = envlookup(eg, name, -1);
-	if(e == nil){
-		if(eg->nent == eg->ment){
-			eg->ment += 32;
-			ent = smalloc(eg->ment*sizeof(eg->ent[0]));
-			if(eg->nent)
-				memmove(ent, eg->ent, eg->nent*sizeof(eg->ent[0]));
-			free(eg->ent);
-			eg->ent = ent;
-		}
-		e = smalloc(sizeof(Evalue));
-		e->name = smalloc(strlen(name)+1);
-		strcpy(e->name, name);
-		e->qid.path = ++eg->path;
-		eg->ent[eg->nent++] = e;
+	rlock(from);
+	if(waserror()){
+		runlock(from);
+		nexterror();
 	}
-	free(e->value);
-	e->len = strlen(val);
-	e->value = smalloc(e->len+1);
-	memmove(e->value, val, e->len);
-	e->qid.vers++;
-	eg->vers++;
-	wunlock(&eg->lk);
+	to->nent = 0;
+	to->ent = envrealloc(to, nil, ROUND(from->nent, DELTAENV) * sizeof(Evalue*));
+	for(i = 0; i < from->nent; i++){
+		e = from->ent[i];
+		if(e == nil)
+			continue;
+		h = envhash(to, e->name);
+		n = strlen(e->name)+1;
+		ne = envrealloc(to, nil, sizeof(Evalue)+n);
+		memmove(ne->name, e->name, n);
+		ne->value = nil;
+		ne->len = 0;
+		ne->vers = 0;
+		ne->path = PATH(++to->path, to->nent);
+		ne->hash = *h, *h = ne;
+		to->ent[to->nent++] = ne;
+		if(e->len > 0){
+			ne->value = envrealloc(to, ne->value, e->len);
+			memmove(ne->value, e->value, e->len);
+			ne->len = e->len;
+		}
+	}
+	to->low = to->nent;
+	runlock(from);
+	poperror();
+}
+
+void
+closeegrp(Egrp *eg)
+{
+	Evalue *e;
+	int i;
+
+	if(decref(eg) || eg == &confegrp)
+		return;
+	for(i = 0; i < eg->nent; i++){
+		e = eg->ent[i];
+		if(e == nil)
+			continue;
+		free(e->value);
+		free(e);
+	}
+	free(eg->ent);
+	free(eg);
+}
+
+static Egrp*
+envgrp(Chan *c)
+{
+	if(c->aux == nil)
+		return up->egrp;
+	return c->aux;
+}
+
+static int
+envwritable(Chan *c)
+{
+	return c->aux == nil || c->aux == up->egrp || iseve();
+}
+
+/*
+ *  to let the kernel set environment variables
+ */
+void
+ksetenv(char *ename, char *eval, int conf)
+{
+	Chan *c;
+	char buf[2*KNAMELEN];
+	
+	snprint(buf, sizeof(buf), "#e%s/%s", conf?"c":"", ename);
+	c = namec(buf, Acreate, OWRITE, 0666);
+	devtab[c->type]->write(c, eval, strlen(eval), 0);
+	cclose(c);
+}
+
+/*
+ * Return a copy of configuration environment as a sequence of strings.
+ * The strings alternate between name and value.  A zero length name string
+ * indicates the end of the list
+ */
+char *
+getconfenv(void)
+{
+	Egrp *eg = &confegrp;
+	Evalue *e;
+	char *p, *q;
+	int i, n, m;
+
+	rlock(eg);
+	n = 1;
+	for(i = 0; i < eg->nent; i++){
+		e = eg->ent[i];
+		if(e == nil)
+			continue;
+		n += strlen(e->name)+e->len+2;
+	}
+	p = malloc(n);
+	if(p == nil){
+		runlock(eg);
+		error(Enomem);
+	}
+	q = p;
+	for(i = 0; i < eg->nent; i++){
+		e = eg->ent[i];
+		if(e == nil)
+			continue;
+		n = strlen(e->name)+1;
+		memmove(q, e->name, n);
+		q += n;
+		memmove(q, e->value, e->len);
+		for(m = e->len; m > 0; m--){
+			if(q[m-1] != '\0')
+				break;
+		}
+		for(n = 0; n < m; n++){
+			if(q[n] == '\0')
+				q[n] = ' ';
+		}
+		q[m] = 0;
+		q += m+1;
+	}
+	*q = '\0';
+	runlock(eg);
+
+	return p;
 }

@@ -43,12 +43,12 @@ setgroups(Conn *nc, Proc *p, ulong flag)
 		p->rgrp = up->rgrp;
 	}
 	if(flag & (P9_RFENVG|P9_RFCENVG)){
-		nc->egrp = newegrp();
+		p->egrp = newegrp();
 		if(flag & P9_RFENVG)
-			envcpy(nc->egrp, curegrp());
+			envcpy(p->egrp, up->egrp);
 	}else{
-		nc->egrp = curegrp();
-		incref(&nc->egrp->ref);
+		p->egrp = up->egrp;
+		incref(p->egrp);
 	}
 	if(flag & P9_RFNOMNT)
 		devmask(p->pgrp, 1, nomntdevs);
@@ -104,9 +104,9 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 	p->arg = nc;
 	kstrcpy(p->text, up->text, KNAMELEN);
 	kstrcpy(p->user, up->user, KNAMELEN);
-	nc->noteid = flag & P9_RFNOTEG ? p->pid : c->noteid;
-	if(c->args != nil)
-		nc->args = strdup(c->args);
+	p->noteid = flag & P9_RFNOTEG ? p->pid : up->noteid;
+	if(up->args != nil)
+		p->args = strdup(up->args);
 	nc->start = hostnsec();
 	lock(&waitlk);
 	if((flag & P9_RFNOWAIT) == 0){
@@ -187,8 +187,8 @@ execcommit(Conn *c, char *name, char *args, char *e)
 	}
 	q = fmtstrflush(&fmt);
 	lock(&c->notelk);
-	free(c->args);
-	c->args = q;
+	free(up->args);
+	up->args = q;
 	unlock(&c->notelk);
 	f = up->fgrp;
 	for(i = 0; i <= f->maxfd; i++){
@@ -318,11 +318,11 @@ connexit(Conn *c)
 		free(w);
 	}
 	free(c->exitmsg);
-	free(c->args);
+	free(p->args);
 	closefgrp(p->fgrp);
 	closepgrp(p->pgrp);
 	closergrp(p->rgrp);
-	closeegrp(c->egrp);
+	closeegrp(p->egrp);
 	cclose(p->slash);
 	cclose(p->dot);
 	free(p);

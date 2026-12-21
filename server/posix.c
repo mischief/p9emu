@@ -156,6 +156,15 @@ procsleep(void)
 	pthread_mutex_unlock(&op->mutex);
 }
 
+extern size_t malloc_usable_size(void*);
+
+/* The size of a block from the host malloc, for devenv's accounting. */
+ulong
+msize(void *p)
+{
+	return malloc_usable_size(p);
+}
+
 /* As procsleep, but give up after ms: 0 on timeout, with the sleep still counted. */
 int
 procsleepms(ulong ms)

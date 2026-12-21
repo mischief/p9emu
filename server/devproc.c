@@ -253,10 +253,10 @@ procread(Chan *c, void *va, long n, vlong off)
 	dot = nil;
 	switch(QTYPE(c->qid)){
 	case Qargs:
-		s = smprint("%s", pc->args != nil ? pc->args : pc->proc->text);
+		s = smprint("%s", pc->proc->args != nil ? pc->proc->args : pc->proc->text);
 		break;
 	case Qnoteid:
-		s = smprint("%lud", pc->noteid);
+		s = smprint("%lud", pc->proc->noteid);
 		break;
 	case Qstatus:
 		ms = (hostnsec() - pc->start) / 1000000;
@@ -363,9 +363,9 @@ procwrite(Chan *c, void *va, long n, vlong off)
 		postnote(pc->proc, 0, buf, NUser);
 		break;
 	case Qnotepg:
-		id = pc->noteid;
+		id = pc->proc->noteid;
 		for(pc = tab; pc != nil; pc = pc->tabnext)
-			if(pc->noteid == id)
+			if(pc->proc->noteid == id)
 				postnote(pc->proc, 0, buf, NUser);
 		break;
 	case Qctl:
@@ -378,11 +378,11 @@ procwrite(Chan *c, void *va, long n, vlong off)
 		break;
 	case Qnoteid:
 		id = strtoul(buf, nil, 0);
-		pc->noteid = id;
+		pc->proc->noteid = id;
 		break;
 	case Qargs:
-		free(pc->args);
-		pc->args = smprint("%s [%s]", pc->proc->text, buf);
+		free(pc->proc->args);
+		pc->proc->args = smprint("%s [%s]", pc->proc->text, buf);
 		break;
 	default:
 		unlock(&tablk);

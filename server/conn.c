@@ -93,16 +93,16 @@ rforkgroups(Conn *c, ulong flag)
 		closergrp(org);
 	}
 	if(flag & (P9_RFENVG|P9_RFCENVG)){
-		oeg = curegrp();
-		c->egrp = newegrp();
+		oeg = up->egrp;
+		up->egrp = newegrp();
 		if(flag & P9_RFENVG)
-			envcpy(c->egrp, oeg);
+			envcpy(up->egrp, oeg);
 		closeegrp(oeg);
 	}
 	if(flag & P9_RFNOMNT)
 		devmask(up->pgrp, 1, nomntdevs);
 	if(flag & P9_RFNOTEG)
-		c->noteid = up->pid;
+		up->noteid = up->pid;
 	poperror();
 	return 0;
 }
@@ -268,8 +268,8 @@ newbootchild(Conn *c)
 	p->pgrp = newpgrp();
 	pgrpcpy(p->pgrp, bootproc->pgrp, RFNAMEG);
 	p->arg = c;
-	c->egrp = newegrp();
-	envcpy(c->egrp, bootegrp);
+	p->egrp = newegrp();
+	envcpy(p->egrp, bootproc->egrp);
 	p->slash = cclone(bootproc->slash);
 	p->dot = cclone(bootproc->dot);
 	return p;
@@ -291,7 +291,7 @@ connproc(void *v)
 		_setproc(bootproc);
 		c->proc = newbootchild(c);
 		c->start = hostnsec();
-		c->noteid = c->proc->pid;
+		c->proc->noteid = c->proc->pid;
 		_setproc(c->proc);
 		procadd(c);
 		if(hello(c) < 0)

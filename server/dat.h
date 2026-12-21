@@ -300,6 +300,8 @@ enum
 	RENDHASH =	1<<RENDLOG,		/* Hash to lookup rendezvous tags */
 	MNTLOG	=	5,
 	MNTHASH =	1<<MNTLOG,		/* Hash to walk mount table */
+	ENVLOG =	5,
+	ENVHASH =	1<<ENVLOG,	/* Egrp hash for variable lookup */
 	NFD =		100,		/* per process file descriptors */
 };
 #define REND(p,s)	((p)->rendhash[(s)&((1<<RENDLOG)-1)])
@@ -328,22 +330,25 @@ struct Rgrp
 
 struct Egrp
 {
-	Ref ref;
-	RWlock lk;
+	Ref;
+	RWlock;
 	Evalue	**ent;
-	int nent;
-	int ment;
-	ulong	path;	/* qid.path of next Evalue to be allocated */
-	ulong	vers;	/* of Egrp */
+	int	nent;			/* numer of slots in ent[] */
+	int	low;			/* lowest free index in ent[] */
+	int	alloc;			/* bytes allocated for env */
+	ulong	path;			/* generator for qid path */
+	ulong	vers;			/* of Egrp */
+	Evalue	*hash[ENVHASH];		/* hashtable for name lookup */
 };
 
 struct Evalue
 {
-	char	*name;
 	char	*value;
 	int	len;
-	Evalue	*link;
-	Qid	qid;
+	ulong	vers;
+	uvlong	path;			/* qid.path: Egrp.path << 32 | index (of Egrp.ent[]) */
+	Evalue	*hash;
+	char	name[];
 };
 
 struct Fgrp
@@ -395,6 +400,9 @@ struct Proc
 	Pgrp	*pgrp;		/* Process group for namespace */
 	Fgrp	*fgrp;		/* File descriptor group */
 	Rgrp	*rgrp;
+	Egrp	*egrp;		/* Environment group */
+	ulong	noteid;		/* Equivalent of note group */
+	char	*args;		/* quoted argv from exec */
 
 	Lock	rlock;		/* sync sleep/wakeup with postnote */
 	Rendez	*r;		/* rendezvous point slept on */

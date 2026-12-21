@@ -29,6 +29,16 @@ mustbind(char *new, char *old, int flag)
  * The boot namespace. Every new client process starts with a copy.
  * TODO: build it with newns and /lib/namespace instead.
  */
+/* Set a variable in the boot process's environment. */
+static void
+bootset(char *name, char *val)
+{
+	if(waserror())
+		panic("bootenv %s: %s", name, up->errstr);
+	ksetenv(name, val, 0);
+	poperror();
+}
+
 /* Copy a file into the boot environment, if it exists. */
 static void
 envfile(char *name, char *path)
@@ -45,7 +55,7 @@ envfile(char *name, char *path)
 	if(n < 0)
 		return;
 	buf[n] = 0;
-	envset(bootegrp, name, buf);
+	bootset(name, buf);
 }
 
 /* The variables that 9front's boot and termrc set. */
@@ -54,16 +64,16 @@ bootenv(void)
 {
 	char host[64];
 
-	bootegrp = newegrp();
-	envset(bootegrp, "user", getuser());
+	up->egrp = newegrp();
+	bootset("user", getuser());
 	if(gethostname(host, sizeof host) < 0)
 		strcpy(host, "p9emu");
 	host[sizeof host - 1] = 0;
-	envset(bootegrp, "sysname", host);
-	envset(bootegrp, "cputype", "amd64");
-	envset(bootegrp, "objtype", "amd64");
-	envset(bootegrp, "service", "terminal");
-	envset(bootegrp, "rootdir", "/root");
+	bootset("sysname", host);
+	bootset("cputype", "amd64");
+	bootset("objtype", "amd64");
+	bootset("service", "terminal");
+	bootset("rootdir", "/root");
 	envfile("timezone", "/adm/timezone/local");
 }
 
