@@ -141,6 +141,10 @@ int64_t p9emu_semacquire(struct p9emu_proc *p, int32_t *addr, int block,
                          int64_t ms);
 int64_t p9emu_semrelease(struct p9emu_proc *p, int32_t *addr, int32_t count);
 
+/* title.c */
+void p9emu_title_init(void);
+void p9emu_title_set(char *const *argv);
+
 /* exec.c */
 int64_t p9emu_exec_commit(struct p9emu_proc *p, const char *name,
                           char *const *argv);

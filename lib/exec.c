@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -144,6 +145,16 @@ set_regs(ucontext_t *uc, uint64_t entry, uint64_t sp, uint64_t tos)
 	}
 }
 
+/* After the old image is gone, a failure ends the process. */
+static _Noreturn void
+load_fail(struct p9emu_proc *p, const char *what, int r)
+{
+	char msg[P9_ERRMAX];
+
+	(void)snprintf(msg, sizeof(msg), "exec: %s: %s", what, strerror(-r));
+	p9emu_exits(p, msg);
+}
+
 /*
  * Replace the image in this Linux process. exec runs in the SIGSYS
  * handler: the return from the handler starts the new program.
@@ -169,10 +180,16 @@ exec_here(struct p9emu_proc *p, int fd, const struct p9emu_aout *a,
 	p->nnote = 0;
 	p->lastnote[0] = '\0';
 	p->err[0] = '\0';
-	if (p9emu_load(fd, a, l) < 0 || p9emu_stack_map(&stk) < 0 ||
-	    p9emu_stack_build(stk, P9_STKSIZE, argv, p->pid, &sp, &tos) < 0)
-		p9emu_exits(p, "exec: cannot load the image");
+	int r = p9emu_load(fd, a, l);
+	if (r < 0)
+		load_fail(p, "load", r);
+	if ((r = p9emu_stack_map(&stk)) < 0)
+		load_fail(p, "map stack", r);
+	r = p9emu_stack_build(stk, P9_STKSIZE, argv, p->pid, &sp, &tos);
+	if (r < 0)
+		load_fail(p, "build stack", r);
 	(void)close(fd);
+	p9emu_title_set(argv);
 	free(argv);
 	p9emu_trap_enable(p);
 	set_regs(p->uc, l->entry, sp, tos);

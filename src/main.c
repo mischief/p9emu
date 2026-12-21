@@ -178,5 +178,8 @@ main(int argc, char *argv[])
 	r = p9emu_stack_build(stk, P9_STKSIZE, argv, proc.pid, &sp, &tos);
 	if (r < 0)
 		fail(r, "build stack");
+	/* The title overwrites the strings of argv: set it after the stack. */
+	p9emu_title_init();
+	p9emu_title_set(argv);
 	p9emu_run(&proc, l.entry, sp, tos);
 }
