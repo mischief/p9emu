@@ -75,17 +75,6 @@ sock_path(const char *arg)
 	return strdup(buf);
 }
 
-static int
-fd_arg(const char *s)
-{
-	char *end;
-	const long v = strtol(s, &end, 10);
-
-	if (*end != '\0' || v < 0 || v > INT32_MAX)
-		usage();
-	return (int)v;
-}
-
 /*
  * The server holds the host stdio for fds 0, 1 and 2. The client puts
  * /dev/null in their place, so a daemon does not keep a host pipe open
@@ -105,17 +94,9 @@ detach_stdio(struct p9emu_proc *p)
 	(void)close(null);
 }
 
-/* Exec from another p9emu: the binary and the server connection are fds. */
-struct exec_args {
-	int bin_fd;
-	int srv_fd;
-	int note_fd;
-	uint32_t pid;
-};
-
 static void
 init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
-          const char *sock, const struct exec_args *x, char *const *argv)
+          const char *sock, char *const *argv)
 {
 	memset(p, 0, sizeof(*p));
 	p->brk = l->ebss;
@@ -127,35 +108,21 @@ init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
 	p->note_fd = -1;
 	p->mem_fd = -1;
 	p->data = l->adata;
-	if (x->srv_fd >= 0) {
-		p->msg = malloc(P9EMU_WIRE_MSGMAX);
-		if (p->msg == NULL)
-			err(1, "malloc");
-		if (fcntl(x->srv_fd, F_SETFD, FD_CLOEXEC) < 0)
-			err(1, "server fd");
-		p->srv_fd = x->srv_fd;
-		p->note_fd = x->note_fd;
-		p->pid = x->pid;
-	} else {
-		int r = p9emu_remote_connect(p, sock);
-		if (r < 0)
-			fail(r, sock);
-		r = p9emu_note_register(p);
-		if (r < 0)
-			fail(r, "note socket");
-		/* The server names the process after the binary. */
-		if (p9emu_exec_commit(p, argv[0], argv) < 0)
-			errx(1, "%s", p->err);
-	}
-	/* The trace fd stays open across fork and exec. */
-	if (trace && x->srv_fd >= 0)
-		p->trace_fd = fcntl(TRACE_FD, F_GETFD) >= 0 ? TRACE_FD : -1;
-	else if (trace && dup2(STDERR_FILENO, TRACE_FD) < 0)
+	int r = p9emu_remote_connect(p, sock);
+	if (r < 0)
+		fail(r, sock);
+	r = p9emu_note_register(p);
+	if (r < 0)
+		fail(r, "note socket");
+	/* The server names the process after the binary. */
+	if (p9emu_exec_commit(p, argv[0], argv) < 0)
+		errx(1, "%s", p->err);
+	/* The trace fd stays open across fork. */
+	if (trace && dup2(STDERR_FILENO, TRACE_FD) < 0)
 		err(1, "dup trace fd");
 	else if (trace)
 		p->trace_fd = TRACE_FD;
-	if (x->srv_fd < 0)
-		detach_stdio(p);
+	detach_stdio(p);
 }
 
 int
@@ -165,26 +132,13 @@ main(int argc, char *argv[])
 	struct p9emu_layout l;
 	bool trace = false;
 	const char *sock_arg = NULL;
-	struct exec_args x = {.bin_fd = -1, .srv_fd = -1, .note_fd = -1};
 	int ch;
 	int r;
 
-	while ((ch = getopt(argc, argv, "+c:n:p:s:tx:")) != -1) {
+	while ((ch = getopt(argc, argv, "+s:t")) != -1) {
 		switch (ch) {
-		case 'n':
-			x.note_fd = fd_arg(optarg);
-			break;
-		case 'c':
-			x.srv_fd = fd_arg(optarg);
-			break;
-		case 'p':
-			x.pid = (uint32_t)fd_arg(optarg);
-			break;
 		case 's':
 			sock_arg = optarg;
-			break;
-		case 'x':
-			x.bin_fd = fd_arg(optarg);
 			break;
 		case 't':
 			trace = true;
@@ -195,30 +149,24 @@ main(int argc, char *argv[])
 	}
 	argc -= optind;
 	argv += optind;
-	if (argc < 1 || (x.bin_fd >= 0) != (x.srv_fd >= 0))
+	if (argc < 1)
 		usage();
 
 	/* Plan 9 processes do not wait for Linux children; the server keeps
 	 * waits. */
 	(void)signal(SIGCHLD, SIG_IGN);
 
-	char *sock = NULL;
-	if (x.bin_fd >= 0) {
-		load_fd(x.bin_fd, argv[0], &l);
-	} else {
-		const int fd = open(argv[0], O_RDONLY | O_CLOEXEC);
-		if (fd < 0)
-			err(1, "%s", argv[0]);
-		load_fd(fd, argv[0], &l);
-		sock = sock_path(sock_arg);
-		if (sock == NULL)
-			err(1, "strdup");
-		/* From Linux, argv[0] is the last path element, as rc gives it.
-		 */
-		const char *slash = strrchr(argv[0], '/');
-		argv[0] = slash != NULL ? (char *)slash + 1 : argv[0];
-	}
-	init_proc(&proc, &l, trace, sock, &x, argv);
+	const int fd = open(argv[0], O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		err(1, "%s", argv[0]);
+	load_fd(fd, argv[0], &l);
+	char *sock = sock_path(sock_arg);
+	if (sock == NULL)
+		err(1, "strdup");
+	/* argv[0] is the last path element, as rc gives it. */
+	const char *slash = strrchr(argv[0], '/');
+	argv[0] = slash != NULL ? (char *)slash + 1 : argv[0];
+	init_proc(&proc, &l, trace, sock, argv);
 	free(sock);
 
 	uint8_t *stk;

@@ -15,8 +15,8 @@ process. See [docs/design.md](docs/design.md) and
 [docs/wire.md](docs/wire.md).
 
 `rfork(RFPROC)` forks the Linux process and gives the child its own
-connection. `exec` resolves the name in the namespace; the client then
-execs p9emu on the file and keeps its connection. rc runs commands,
+connection. `exec` resolves the name in the namespace; the client maps
+the new image in the same Linux process and keeps its connection. rc runs commands,
 pipelines and `#!` scripts, and a bind is seen by the children that
 inherit the namespace.
 

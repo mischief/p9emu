@@ -90,14 +90,6 @@ setup_signal(void)
 	(void)sigaddset(&sa.sa_mask, SIGIO);
 	if (sigaction(SIGSYS, &sa, NULL) < 0)
 		die("sigaction SIGSYS failed");
-
-	/* exec runs in the SIGSYS handler, and the blocked mask survives
-	 * execve. */
-	sigset_t set;
-	(void)sigemptyset(&set);
-	(void)sigaddset(&set, SIGSYS);
-	if (sigprocmask(SIG_UNBLOCK, &set, NULL) < 0)
-		die("sigprocmask failed");
 }
 
 /* Linux clears syscall user dispatch on fork and exec: a child calls this

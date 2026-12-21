@@ -80,7 +80,8 @@ device that opened it. So I/O on an open host file can skip the server.
 - `exec`: the server resolves the name, checks the header, and returns a
   host fd for the binary. If the binary is not a host file (for example,
   on a 9p mount), the server sends its bytes and the client loads them
-  into anonymous memory. The Pgrp does not change.
+  into anonymous memory. The Pgrp does not change. The client does not
+  call execve: it replaces the Plan 9 memory in the same Linux process.
 
 ## Boot
 

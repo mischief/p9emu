@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: ISC
 /*
  * Plan 9 exec. The server resolves the name in the process's namespace
- * and sends the file as a memfd. The client then execs p9emu on it, and
- * keeps the server connection, so the Plan 9 process stays the same.
+ * and sends the file as a memfd. The client maps it in place of the old
+ * image, in the same Linux process, so the Plan 9 process stays the same.
  */
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <fcntl.h>
+#include <sys/mman.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 #include "lib/p9emu.h"
@@ -21,8 +21,6 @@
 #define MAXARGS 4096u
 #define MAXINTERP 4u /* #! lines in a row */
 #define SHEBANG_MAX 512u
-
-extern char **environ;
 
 struct args {
 	const char *v[MAXARGS + 1];
@@ -85,57 +83,101 @@ shebang(struct p9emu_proc *p, char *line, const char *name, struct args *av)
 	return 0;
 }
 
-/* Make fd survive execve, and put its number in buf. */
-static int
-pass_fd(int fd, char *buf, size_t n)
+/* Copy the arguments out of Plan 9 memory, which exec unmaps. */
+static char **
+copy_args(const struct args *av)
 {
-	const int fl = fcntl(fd, F_GETFD);
+	size_t len = 0;
 
-	if (fl < 0 || fcntl(fd, F_SETFD, fl & ~FD_CLOEXEC) < 0)
-		return -1;
-	(void)snprintf(buf, n, "%d", fd);
-	return 0;
+	for (size_t i = 0; i < av->n; i++)
+		len += strlen(av->v[i]) + 1;
+	char **v = malloc((av->n + 1) * sizeof(*v) + len);
+	if (v == NULL)
+		return NULL;
+	char *s = (char *)(v + av->n + 1);
+	for (size_t i = 0; i < av->n; i++) {
+		const size_t k = strlen(av->v[i]) + 1;
+		memcpy(s, av->v[i], k);
+		v[i] = s;
+		s += k;
+	}
+	v[av->n] = NULL;
+	return v;
 }
 
-static _Noreturn void
-exec_self(struct p9emu_proc *p, int fd, const struct args *av)
+/* Drop the old image: text, data, heap, RFMEM memory and stack. */
+static void
+unmap_image(struct p9emu_proc *p)
 {
-	static const char *hv[MAXARGS + 16];
-	char sfd[16];
-	char snote[16];
-	char sbin[16];
-	char spid[16];
-	size_t n = 0;
+	(void)munmap((void *)P9_UTZERO, P9_STKTOP - P9_UTZERO);
+	if (p->shbrk != NULL)
+		(void)munmap((void *)p->shbrk, P9_PGSIZE);
+	if (p->mem_fd >= 0)
+		(void)close(p->mem_fd);
+	p->shbrk = NULL;
+	p->mem_fd = -1;
+}
 
-	if (pass_fd(fd, sbin, sizeof(sbin)) < 0 ||
-	    pass_fd(p->srv_fd, sfd, sizeof(sfd)) < 0 ||
-	    pass_fd(p->note_fd, snote, sizeof(snote)) < 0)
-		_exit(127);
-	(void)snprintf(spid, sizeof(spid), "%u", p->pid);
-	hv[n++] = "p9emu";
-	hv[n++] = "-x";
-	hv[n++] = sbin;
-	hv[n++] = "-c";
-	hv[n++] = sfd;
-	hv[n++] = "-n";
-	hv[n++] = snote;
-	hv[n++] = "-p";
-	hv[n++] = spid;
-	if (p->trace_fd >= 0)
-		hv[n++] = "-t";
-	hv[n++] = "--";
-	for (size_t i = 0; i < av->n; i++)
-		hv[n++] = av->v[i];
-	hv[n] = NULL;
-	/* The real path keeps the process name p9emu. */
-	static char self[4096];
-	const ssize_t sn = readlink("/proc/self/exe", self, sizeof(self) - 1);
-	if (sn > 0) {
-		self[sn] = '\0';
-		(void)execve(self, (char *const *)hv, environ);
+/* Registers as execregs and procsetup leave them: Tos in AX, a clean FPU. */
+static void
+set_regs(ucontext_t *uc, uint64_t entry, uint64_t sp, uint64_t tos)
+{
+	static const int zero[] = {
+	    REG_R8,  REG_R9,  REG_R10, REG_R11, REG_R12, REG_R13, REG_R14,
+	    REG_R15, REG_RDI, REG_RSI, REG_RBP, REG_RBX, REG_RDX, REG_RCX,
+	};
+	greg_t *g = uc->uc_mcontext.gregs;
+
+	for (size_t i = 0; i < sizeof(zero) / sizeof(zero[0]); i++)
+		g[zero[i]] = 0;
+	g[REG_RAX] = (greg_t)tos;
+	g[REG_RSP] = (greg_t)sp;
+	g[REG_RIP] = (greg_t)entry;
+	g[REG_EFL] = 0x202;
+	struct _libc_fpstate *fp = uc->uc_mcontext.fpregs;
+	if (fp != NULL) {
+		const uint32_t mask = fp->mxcr_mask;
+		memset(fp, 0, sizeof(*fp));
+		fp->cwd = 0x37f;
+		fp->mxcsr = 0x1f80;
+		fp->mxcr_mask = mask;
 	}
-	(void)execve("/proc/self/exe", (char *const *)hv, environ);
-	_exit(127);
+}
+
+/*
+ * Replace the image in this Linux process. exec runs in the SIGSYS
+ * handler: the return from the handler starts the new program.
+ */
+static int64_t
+exec_here(struct p9emu_proc *p, int fd, const struct p9emu_aout *a,
+          const struct p9emu_layout *l, const struct args *av)
+{
+	char **argv = copy_args(av);
+	uint8_t *stk;
+	uint64_t sp, tos;
+
+	if (argv == NULL)
+		p9emu_exits(p, "exec: out of memory");
+	unmap_image(p);
+	p->brk = l->ebss;
+	p->bss = l->ebss;
+	p->text_end = l->text_end;
+	p->data = l->adata;
+	p->notify = 0;
+	p->notified = 0;
+	p->noteureg = 0;
+	p->nnote = 0;
+	p->lastnote[0] = '\0';
+	p->err[0] = '\0';
+	if (p9emu_load(fd, a, l) < 0 || p9emu_stack_map(&stk) < 0 ||
+	    p9emu_stack_build(stk, P9_STKSIZE, argv, p->pid, &sp, &tos) < 0)
+		p9emu_exits(p, "exec: cannot load the image");
+	(void)close(fd);
+	free(argv);
+	p9emu_trap_enable(p);
+	set_regs(p->uc, l->entry, sp, tos);
+	p->regs_set = 1;
+	return 0;
 }
 
 /* Tell the server the binary name and the args, for /proc. */
@@ -210,5 +252,5 @@ p9emu_exec(struct p9emu_proc *p, const char *name, char *const *argv)
 		(void)close(fd);
 		return -1;
 	}
-	exec_self(p, fd, &av);
+	return exec_here(p, fd, &a, &l, &av);
 }
