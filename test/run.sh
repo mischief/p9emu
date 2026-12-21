@@ -63,6 +63,11 @@ wait-times)
 	case "$1 $2" in 0.00u\ 0.00s) echo "$out"; exit 1 ;; *u\ *s) ;; *) echo "$out"; exit 1 ;; esac
 	[ "$(echo "$out" | awk 'END { print $7 + $8 }')" -gt 0 ] || { echo "$out"; exit 1; }
 	;;
+env-large)
+	# A value larger than one 32 KB write reaches the child.
+	out=$(run "$bin/rc" -c "x=\`{seq 20000}; rc -c 'echo \$#x'") || exit 1
+	[ "$out" = 20000 ]
+	;;
 bind-exec)
 	# The forked child inherits the namespace and runs the bound file.
 	out=$(run "$bin/rc" -c 'bind /bin/echo /bin/date; date mounted') || exit 1

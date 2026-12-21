@@ -10,9 +10,10 @@
 #include	"error.h"
 #include	"server.h"
 
+/* One value can be as large as in 9front. */
 enum
 {
-	Maxenvsize = 16300,
+	Maxvalsize = 512*1024,
 };
 
 static Egrp	*envgrp(Chan *c);
@@ -270,7 +271,7 @@ envwrite(Chan *c, void *a, long n, vlong off)
 
 	if(n <= 0)
 		return 0;
-	if(offset > Maxenvsize || n > (Maxenvsize - offset))
+	if(offset > Maxvalsize || n > (Maxvalsize - offset))
 		error(Etoobig);
 
 	eg = envgrp(c);
