@@ -1,9 +1,8 @@
 #!/bin/sh
 # mkroot.sh ISO ROOT [TIMEZONE]: install 9front from ISO into the host
-# directory ROOT, as 9front's installer copies it. 7z extracts a small
-# bootstrap; then 9front's 9660srv and disk/mkfs, under p9emu, copy the
-# whole distribution with allproto. TIMEZONE names a file in
-# /adm/timezone (default US_Eastern, as the installer).
+# directory ROOT. 7z extracts a small bootstrap. Then, under p9emu, the
+# installer's inst/copydist copies the distribution, and the zone file
+# becomes /adm/timezone/local, as inst/tzsetup does (default US_Eastern).
 set -eu
 
 [ $# -ge 2 ] || { echo "usage: $0 iso root [timezone]" >&2; exit 2; }
@@ -39,7 +38,7 @@ done
 	9660srv
 	mount /srv/9660 /n/dist /mnt/term$iso || exit mount
 	bind -c /mnt/term$root /n/newfs || exit bind
-	disk/mkfs -z 16372 -s /n/dist -d /n/newfs /sys/lib/sysconfig/proto/allproto
+	/rc/bin/inst/copydist go || exit copydist
 	cp /n/newfs/adm/timezone/$tz /n/newfs/adm/timezone/local
 "
 # newns reads this: the host's files in /mnt/term, as drawterm has them.

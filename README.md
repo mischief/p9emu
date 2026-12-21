@@ -51,9 +51,10 @@ default root is `~/.local/share/p9emu/root`.
    ```
 
    The root must not exist. mkroot.sh extracts a small bootstrap with
-   7z. Then it runs 9front's `9660srv` and `disk/mkfs` under p9emu, and
-   they copy the full distribution with `allproto`, as the 9front
-   installer does. The copy takes about 15 seconds and 500 MB.
+   7z. Then, under p9emu, it does the steps of the 9front installer
+   that apply to a directory: `inst/copydist` copies the distribution
+   from the ISO, and the zone file becomes `/adm/timezone/local`, as
+   `inst/tzsetup` does. The copy takes about 15 seconds and 500 MB.
 
 3. Check the root:
 
