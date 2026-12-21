@@ -254,7 +254,7 @@ procread(Chan *c, void *va, long n, vlong off)
 		ms = (hostnsec() - pc->start) / 1000000;
 		s = smprint("%-27s %-27s %-11s %11lud %11lud %11lud %11lud %11lud %11lud %11lud %11lud %11lud\n",
 			pc->proc->text, pc->proc->user, pc->insyscall ? pc->psstate : "Running",
-			0UL, 0UL, ms, 0UL, 0UL, 0UL, 0UL, 10UL, 10UL);
+			0UL, 0UL, ms, pc->cutime, pc->cstime, pc->creal, 0UL, 10UL, 10UL);
 		break;
 	case Qns:
 		pg = pc->proc->pgrp;

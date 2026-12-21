@@ -188,8 +188,10 @@ execcommit(Conn *c, char *name, char *args, char *e)
 }
 
 void
-setexits(Conn *c, char *msg)
+setexits(Conn *c, char *msg, ulong utime, ulong stime)
 {
+	c->utime = utime;
+	c->stime = stime;
 	free(c->exitmsg);
 	c->exitmsg = strdup(msg);
 }
@@ -263,7 +265,7 @@ connexit(Conn *c)
 	Wq *w;
 	Proc *p;
 	char *msg, *st;
-	ulong ms;
+	ulong ms, ut, syst;
 
 	p = c->proc;
 	ms = (hostnsec() - c->start) / 1000000;
@@ -272,7 +274,13 @@ connexit(Conn *c)
 	if(c->exitmsg == nil || c->exitmsg[0] != 0)
 		st = smprint("%s %lud: %s", p->text, p->pid,
 			c->exitmsg != nil ? c->exitmsg : "killed");
-	msg = smprint("%d %lud %lud %lud %q", p->pid, 0UL, 0UL, ms, st != nil ? st : "");
+
+	/* As in 9front, the times include the children that exited. */
+	lock(&waitlk);
+	ut = c->utime + c->cutime;
+	syst = c->stime + c->cstime;
+	unlock(&waitlk);
+	msg = smprint("%d %lud %lud %lud %q", p->pid, ut, syst, ms, st != nil ? st : "");
 	free(st);
 
 	lock(&waitlk);
@@ -282,6 +290,9 @@ connexit(Conn *c)
 	if(c->parent != nil){
 		unlinkchild(c->parent, c);
 		queuewait(c->parent, msg);
+		c->parent->cutime += ut;
+		c->parent->cstime += syst;
+		c->parent->creal += ms;
 		c->parent->nchild--;
 		wakeup(&c->parent->waitr);
 		msg = nil;

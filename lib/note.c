@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <fcntl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <ucontext.h>
@@ -108,6 +109,12 @@ add_pc(char *msg, uint64_t pc)
 	msg[n] = '\0';
 }
 
+static uint64_t
+tv_ms(const struct timeval *tv)
+{
+	return (uint64_t)tv->tv_sec * 1000 + (uint64_t)tv->tv_usec / 1000;
+}
+
 _Noreturn void
 p9emu_exits(struct p9emu_proc *p, const char *msg)
 {
@@ -115,10 +122,18 @@ p9emu_exits(struct p9emu_proc *p, const char *msg)
 	const size_t n = strnlen(m, P9_ERRMAX - 1);
 	char buf[P9_ERRMAX];
 
+	uint64_t a[P9EMU_WIRE_NARG] = {0};
+	struct rusage ru;
+
 	memcpy(buf, m, n);
 	buf[n] = '\0';
-	(void)p9emu_remote_call(p, P9_SYS_EXITS, NULL, buf, n + 1, NULL, 0,
-	                        NULL, 0, NULL);
+	/* The CPU times of this process, in ms, for the wait message. */
+	if (getrusage(RUSAGE_SELF, &ru) == 0) {
+		a[0] = tv_ms(&ru.ru_utime);
+		a[1] = tv_ms(&ru.ru_stime);
+	}
+	(void)p9emu_remote_call(p, P9_SYS_EXITS, a, buf, n + 1, NULL, 0, NULL,
+	                        0, NULL);
 	if (n > 0 && p->trace_fd >= 0)
 		p9emu_dprintf(p->trace_fd, "p9emu: exits: %s\n", buf);
 	_exit(n == 0 ? 0 : 1);

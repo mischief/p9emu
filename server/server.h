@@ -45,6 +45,8 @@ struct Conn {
 	Proc *proc;
 	vlong start;	/* nsec at fork, for the wait message */
 	char *exitmsg;	/* from exits; nil if the client did not call it */
+	ulong utime;	/* ms of CPU time from exits */
+	ulong stime;
 
 	/* Under waitlk. */
 	Conn *parent;	/* nil: nobody waits for this process */
@@ -52,6 +54,9 @@ struct Conn {
 	Conn *sib;	/* next child of the same parent */
 	int nchild;
 	Wq *wq;
+	ulong cutime;	/* ms of CPU and real time of the children that exited */
+	ulong cstime;
+	ulong creal;
 	Rendez waitr;
 };
 
@@ -87,7 +92,7 @@ void procdel(Conn *c);
 vlong forkproc(Conn *c, ulong flag, int *ret_fd);
 vlong execopen(char *name, uchar *buf, int *ret_fd);
 int execcommit(Conn *c, char *name, char *args, char *e);
-void setexits(Conn *c, char *msg);
+void setexits(Conn *c, char *msg, ulong utime, ulong stime);
 vlong await(Conn *c, char *buf, long n);
 void connexit(Conn *c);
 int fdprint(Chan *c, int fd, char *s, int ns);

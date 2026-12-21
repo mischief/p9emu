@@ -130,7 +130,7 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 	case P9EMU_WIRE_EXECCOMMIT:
 		return execcommit(c, s1, d, e);
 	case P9_SYS_EXITS:
-		setexits(c, s1 ? s1 : "");
+		setexits(c, s1 ? s1 : "", q->a[0], q->a[1]);
 		return 0;
 	case P9_SYS_RENDEZVOUS:
 		return rendezvous(q->a[0], q->a[1], out, outlen);

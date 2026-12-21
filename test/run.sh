@@ -55,6 +55,14 @@ rc-status)
 	out=$(run "$bin/rc" -c 'cat /nonexistent >[2]/dev/null; echo $status') || exit 1
 	case $out in *"/nonexistent' file does not exist"*) ;; *) echo "$out"; exit 1 ;; esac
 	;;
+wait-times)
+	# The wait message has the child's CPU times, and rc's status adds them.
+	out=$(run "$bin/rc" -c "time hoc -e 'x=0' -e 'for(i=0;i<2000000;i=i+1) x=x+i' >[2=1]
+		cat /proc/\$pid/status") || exit 1
+	set -- $out
+	case "$1 $2" in 0.00u\ 0.00s) echo "$out"; exit 1 ;; *u\ *s) ;; *) echo "$out"; exit 1 ;; esac
+	[ "$(echo "$out" | awk 'END { print $7 + $8 }')" -gt 0 ] || { echo "$out"; exit 1; }
+	;;
 bind-exec)
 	# The forked child inherits the namespace and runs the bound file.
 	out=$(run "$bin/rc" -c 'bind /bin/echo /bin/date; date mounted') || exit 1
