@@ -191,7 +191,7 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 		s2 = nextstr(&d, e);
 		if(s1 == nil || s2 == nil)
 			return badarg();
-		return sysmount((int)q->a[0], (int)q->a[1], s1, (int)q->a[2], s2);
+		return sysmount9((int)q->a[0], (int)q->a[1], s1, (int)q->a[2], s2);
 	case P9_SYS_UNMOUNT:
 		s2 = nextstr(&d, e);
 		if(s1 == nil || s2 == nil)

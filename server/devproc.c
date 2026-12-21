@@ -204,7 +204,10 @@ nstext(Pgrp *pg)
 		if(cm == nil)
 			break;
 		int2flag(cm->mflag, flag);
-		if(strcmp(cm->to->path->s, "#M") == 0)
+		if(bootspec(cm) != nil)
+			l = smprint(*bootspec(cm) ? "mount %s '#s/boot' %q %q\n" : "mount %s '#s/boot' %q\n",
+				flag, mh->from->path->s, bootspec(cm));
+		else if(strcmp(cm->to->path->s, "#M") == 0)
 			l = smprint(cm->spec && *cm->spec ? "mount %s %q %q %q\n" : "mount %s %q %q\n",
 				flag, cm->to->mchan->path->s, mh->from->path->s,
 				cm->spec ? cm->spec : "");

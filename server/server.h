@@ -61,6 +61,11 @@ struct Conn {
 	Rendez waitr;
 };
 
+/* bootmnt.c */
+void bootmntinit(int fd, char *root);
+int sysmount9(int fd, int afd, char *new, int flag, char *spec);
+char *bootspec(Mount *m);
+
 /* conn.c */
 extern Proc *bootproc;
 void serve(int lfd);

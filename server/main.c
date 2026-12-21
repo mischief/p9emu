@@ -105,6 +105,7 @@ postboot(char *root)
 		panic("post #s/boot: %s", up->syserrstr);
 	free(s);
 	sysclose(fd);
+	bootmntinit(p[0], root);
 	sysclose(p[0]);
 	/* fd number, then the root path. The fd group is shared with kproc. */
 	snprint(arg, sizeof arg, "%d", p[1]);
