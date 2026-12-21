@@ -41,6 +41,9 @@ dispatch. See README.md for the build, tests and file layout.
   `#m` and `#b` keep the Term id in `dev`. Device entry points call
   `useterm`, which sets the per-thread `curterm` that the device state
   macros read.
+- `/dev/cons` reads the keyboard of the session's window, as on a bare
+  9front screen, until kbdfs opens `#b/kbd`. Without a window it reads
+  the server's stdin.
 - The `sys*` functions in syscall.c call 9front's syscalls in sysfile.c
   (renamed `ksys*`, with a `va_list`). They put the error in
   `up->syserrstr`, and assert that no error label is set when they start.

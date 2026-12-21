@@ -82,7 +82,8 @@ int		iprint(char*, ...);
 void		isdir(Chan*);
 int		iseve(void);
 #define	islo()	(0)
-int		kbdputc(Queue*, int);
+int		kbdputc(Cons*, int);
+int		consqinit(Cons*);
 void		kbdkey(Rune, int);
 int		kproc(char*, void(*)(void*), void*);
 void		ksetenv(char*, char*, int);

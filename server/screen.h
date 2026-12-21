@@ -49,6 +49,7 @@ struct Term
 	Cursorinfo	cursor;
 	Queue	*keyq;
 	int	kbdinuse;
+	Cons	cons;		/* /dev/cons when no kbdfs reads keyq */
 
 	/* For gui-sdl. */
 	Lock	lk;		/* dirty, isdirty, warp, newcur */

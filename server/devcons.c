@@ -10,6 +10,9 @@
 #include	"error.h"
 
 #include 	"keyboard.h"
+#include	<draw.h>
+#include	<memdraw.h>
+#include	"screen.h"
 
 #include	<authsrv.h>
 
@@ -19,8 +22,7 @@
 void	(*screenputs)(char*, int) = 0;
 
 Kmesg	kmesg;			/* console messages */
-Queue*	kbdq;			/* unprocessed console input */
-Queue*	lineq;			/* processed console input */
+static Cons	hostcons;	/* the server's stdin */
 Queue*	kprintoq;		/* console output, for /dev/kprint */
 int	kprintinuse;		/* test and set whether /dev/kprint is open */
 
@@ -34,13 +36,6 @@ struct
 
 static struct
 {
-	QLock lk;
-
-	int	raw;		/* true if we shouldn't process input */
-	int	ctl;		/* number of opens to the control file */
-	int	x;		/* index into line */
-	char	line[1024];	/* current input line */
-
 	int	count;
 
 	/* a place to save up characters at interrupt time before dumping them in the queue */
@@ -50,11 +45,6 @@ static struct
 	char	*ir;
 	char	*ie;
 } kbd = {
-	{ 0 },
-	0,
-	0,
-	0,
-	{ 0 },
 	0,
 	{ 0 },
 	{ 0 },
@@ -92,15 +82,9 @@ return0(void *v)
 void
 printinit(void)
 {
-	lineq = qopen(2*1024, 0, 0, nil);
-	if(lineq == nil)
+	if(consqinit(&hostcons) < 0)
 		panic("printinit");
-	qnoblock(lineq, 1);
-
-	kbdq = qopen(4*1024, 0, 0, 0);
-	if(kbdq == nil)
-		panic("kbdinit");
-	qnoblock(kbdq, 1);
+	hostcons.host = 1;
 }
 
 static void
@@ -272,7 +256,7 @@ echoscreen(char *buf, int n)
 static void
 echo(char *buf, int n)
 {
-	if(kbd.raw)
+	if(hostcons.raw)
 		return;
 	if(screenputs != 0)
 		echoscreen(buf, n);
@@ -280,23 +264,51 @@ echo(char *buf, int n)
 		write(1, buf, n);
 }
 
+/* The input queues of k. */
+int
+consqinit(Cons *k)
+{
+	k->lineq = qopen(2*1024, 0, 0, nil);
+	k->in = qopen(4*1024, 0, 0, 0);
+	if(k->lineq == nil || k->in == nil){
+		qfree(k->lineq);
+		qfree(k->in);
+		return -1;
+	}
+	qnoblock(k->lineq, 1);
+	qnoblock(k->in, 1);
+	return 0;
+}
+
+/* The console of up: its session's window, or else the server's stdin. */
+static Cons*
+curcons(void)
+{
+	Term *t;
+
+	if(up->sess != nil && (t = up->sess->term) != nil && !t->gone)
+		return &t->cons;
+	return &hostcons;
+}
+
 static int
-_kbdputc(Queue *q, int c)
+_kbdputc(Cons *k, int c)
 {
 	char buf[UTFmax];
 	Rune r = c;
 	int n;
 
 	if((n = runetochar(buf, &r)) > 0){
-		echo(buf, n);
-		qproduce(q, buf, n);
+		if(k->host)
+			echo(buf, n);
+		qproduce(k->in, buf, n);
 	}
 	return 0;
 }
 
 /* _kbdputc, but with compose translation */
 int
-kbdputc(Queue *q, int c)
+kbdputc(Cons *k, int c)
 {
 	static int collecting, nk;
 	static Rune kc[5];
@@ -320,17 +332,17 @@ kbdputc(Queue *q, int c)
 	}
 
 	if(!collecting)
-		return _kbdputc(q, c);
+		return _kbdputc(k, c);
 
 	kc[nk++] = c;
 	c = latin1(kc, nk);
 	if(c < -1)  /* need more keystrokes */
 		return 0;
 	if(c != -1) /* valid sequence */
-		_kbdputc(q, c);
+		_kbdputc(k, c);
 	else
 		for(i=0; i<nk; i++)
-			_kbdputc(q, kc[i]);
+			_kbdputc(k, kc[i]);
 	nk = 0;
 	collecting = 0;
 	return 0;
@@ -450,13 +462,16 @@ consstat(Chan *c, uchar *dp, int n)
 static Chan*
 consopen(Chan *c, int omode)
 {
+	Cons *k;
 	c->aux = nil;
 	c = devopen(c, omode, consdir, nelem(consdir), devgen);
 	switch((ulong)c->qid.path){
 	case Qconsctl:
-		qlock(&kbd.lk);
-		kbd.ctl++;
-		qunlock(&kbd.lk);
+		k = curcons();
+		qlock(&k->lk);
+		k->ctl++;
+		qunlock(&k->lk);
+		c->aux = k;
 		break;
 
 	case Qkprint:
@@ -491,16 +506,18 @@ consopen(Chan *c, int omode)
 static void
 consclose(Chan *c)
 {
+	Cons *k;
 	switch((ulong)c->qid.path){
 	/* last close of control file turns off raw */
 	case Qconsctl:
 		if(c->flag&COPEN){
-			qlock(&kbd.lk);
-			if(--kbd.ctl == 0)
-				kbd.raw = 0;
-			if(screenputs == 0)
-				setterm(kbd.raw);
-			qunlock(&kbd.lk);
+			k = c->aux;
+			qlock(&k->lk);
+			if(--k->ctl == 0)
+				k->raw = 0;
+			if(k->host && screenputs == 0)
+				setterm(k->raw);
+			qunlock(&k->lk);
 		}
 		break;
 
@@ -521,11 +538,11 @@ consclose(Chan *c)
 }
 
 static int
-qreadcons(Queue *q, char *buf, int n)
+qreadcons(Cons *k, char *buf, int n)
 {
-	if(screenputs==0 && !qcanread(q))
+	if(k->host && screenputs==0 && !qcanread(k->in))
 		return read(0, buf, n);
-	return qread(q, buf, n);
+	return qread(k->in, buf, n);
 }
 
 /* One line of 10 numbers for each host CPU, as 9front's sysstat. */
@@ -552,6 +569,7 @@ readsysstat(vlong off, void *buf, long n)
 static long
 consread(Chan *c, void *buf, long n, vlong off)
 {
+	Cons *k;
 	char *b;
 	char tmp[128];		/* must be >= 6*NUMSIZE */
 	char *cbuf = buf;
@@ -565,54 +583,55 @@ consread(Chan *c, void *buf, long n, vlong off)
 		return devdirread(c, buf, n, consdir, nelem(consdir), devgen);
 
 	case Qcons:
-		qlock(&kbd.lk);
+		k = curcons();
+		qlock(&k->lk);
 		if(waserror()) {
-			qunlock(&kbd.lk);
+			qunlock(&k->lk);
 			nexterror();
 		}
-		if(kbd.raw) {
-			if(qcanread(lineq))
-				n = qread(lineq, buf, n);
+		if(k->raw) {
+			if(qcanread(k->lineq))
+				n = qread(k->lineq, buf, n);
 			else {
 				/* read as much as possible */
 				do {
-					i = qreadcons(kbdq, cbuf, n);
+					i = qreadcons(k, cbuf, n);
 					cbuf += i;
 					n -= i;
-				} while (n>0 && qcanread(kbdq));
+				} while (n>0 && qcanread(k->in));
 				n = cbuf - (char*)buf;
 			}
 		} else {
-			while(!qcanread(lineq)) {
+			while(!qcanread(k->lineq)) {
 				eol = 1;
-				if(qreadcons(kbdq, &kbd.line[kbd.x], 1) == 1){
+				if(qreadcons(k, &k->line[k->x], 1) == 1){
 					eol = 0;
-					ch = kbd.line[kbd.x];
+					ch = k->line[k->x];
 					switch(ch){
 					case '\b':
-						if(kbd.x)
-							kbd.x--;
+						if(k->x)
+							k->x--;
 						break;
 					case 0x15:
-						kbd.x = 0;
+						k->x = 0;
 						break;
 					case '\n':
-						kbd.x++;
+						k->x++;
 					case 0x04:
 						eol = 1;
 						break;
 					default:
-						kbd.x++;
+						k->x++;
 					}
 				}
-				if(kbd.x == sizeof(kbd.line) || eol){
-					qwrite(lineq, kbd.line, kbd.x);
-					kbd.x = 0;
+				if(k->x == sizeof(k->line) || eol){
+					qwrite(k->lineq, k->line, k->x);
+					k->x = 0;
 				}
 			}
-			n = qread(lineq, buf, n);
+			n = qread(k->lineq, buf, n);
 		}
-		qunlock(&kbd.lk);
+		qunlock(&k->lk);
 		poperror();
 		return n;
 
@@ -714,6 +733,7 @@ consread(Chan *c, void *buf, long n, vlong off)
 static long
 conswrite(Chan *c, void *va, long n, vlong off)
 {
+	Cons *k;
 	char buf[256];
 	long l, bp;
 	char *a = va;
@@ -739,28 +759,29 @@ conswrite(Chan *c, void *va, long n, vlong off)
 		break;
 
 	case Qconsctl:
+		k = c->aux;
 		if(n >= sizeof(buf))
 			n = sizeof(buf)-1;
 		strncpy(buf, a, n);
 		buf[n] = 0;
 		for(a = buf; a;){
 			if(strncmp(a, "rawon", 5) == 0){
-				qlock(&kbd.lk);
-				if(kbd.x){
-					qwrite(kbdq, kbd.line, kbd.x);
-					kbd.x = 0;
+				qlock(&k->lk);
+				if(k->x){
+					qwrite(k->in, k->line, k->x);
+					k->x = 0;
 				}
-				kbd.raw = 1;
-				if(screenputs == 0)
+				k->raw = 1;
+				if(k->host && screenputs == 0)
 					setterm(1);
-				qunlock(&kbd.lk);
+				qunlock(&k->lk);
 			} else if(strncmp(a, "rawoff", 6) == 0){
-				qlock(&kbd.lk);
-				kbd.raw = 0;
-				kbd.x = 0;
-				if(screenputs == 0)
+				qlock(&k->lk);
+				k->raw = 0;
+				k->x = 0;
+				if(k->host && screenputs == 0)
 					setterm(0);
-				qunlock(&kbd.lk);
+				qunlock(&k->lk);
 			}
 			if((a = strchr(a, ' ')))
 				a++;

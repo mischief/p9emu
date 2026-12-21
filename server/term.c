@@ -32,7 +32,14 @@ newterm(void)
 		error(Enomem);
 	}
 	qnoblock(t->keyq, 1);
+	if(consqinit(&t->cons) < 0){
+		qfree(t->keyq);
+		free(t);
+		error(Enomem);
+	}
 	if(guinew(t) < 0){
+		qfree(t->cons.in);
+		qfree(t->cons.lineq);
 		qfree(t->keyq);
 		free(t);
 		error("no screen");
@@ -127,8 +134,11 @@ termcheck(Term *t)
 	if(done)
 		t->gone = 1;
 	unlock(&termlk);
-	if(done)
+	if(done){
+		qhangup(t->cons.in, nil);
+		qhangup(t->cons.lineq, nil);
 		guifree(t);
+	}
 }
 
 void

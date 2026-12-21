@@ -30,6 +30,7 @@ typedef struct Pgrps	Pgrps;
 typedef struct Pgrp	Pgrp;
 typedef struct Proc	Proc;
 typedef struct Session	Session;
+typedef struct Cons	Cons;
 typedef struct Queue	Queue;
 typedef struct Ref	Ref;
 typedef struct Rendez	Rendez;
@@ -313,6 +314,19 @@ enum
  * share one window, as the processes of a 9front machine share its
  * screen, whatever their namespaces.
  */
+/* Console input: the server's stdin, or the keyboard of a window. */
+struct Cons
+{
+	QLock	lk;
+	int	raw;		/* true if we shouldn't process input */
+	int	ctl;		/* number of opens to the control file */
+	int	x;		/* index into line */
+	char	line[1024];	/* current input line */
+	Queue	*in;		/* unprocessed input */
+	Queue	*lineq;		/* processed input */
+	int	host;		/* read the server's stdin when in is empty */
+};
+
 struct Session
 {
 	Ref;

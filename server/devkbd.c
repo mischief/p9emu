@@ -23,7 +23,7 @@ kbdkey(Rune r, int down)
 
 	if(!kbdinuse || keyq == nil){
 		if(down)
-			kbdputc(kbdq, r);	/* /dev/cons */
+			kbdputc(&curterm->cons, r);	/* /dev/cons */
 		return;
 	}
 
