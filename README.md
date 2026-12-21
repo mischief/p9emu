@@ -83,13 +83,17 @@ needs no display. Set `SDL_VIDEODRIVER` to choose the SDL driver, such
 as `dummy` for no window.
 
 The `run-*` tests need a 9front root in `p9root`, and skip without one.
-To make one from a 9front ISO:
+`mkroot.sh` installs one from a 9front ISO as 9front's installer does:
+9front's 9660srv and `disk/mkfs` copy the whole distribution with
+`allproto`. It needs 7z for a small bootstrap.
 
 ```sh
-mkdir -p root && cd root
-7z x 9front.amd64.iso amd64 rc lib adm sys/lib sys/include
-mkdir -p bin dev env fd mnt n net proc root srv tmp
+P9EMU=build/src/p9emu P9EMU_SERVER=build/server/p9emu-server \
+  ./mkroot.sh 9front.amd64.iso ~/.local/share/p9emu/root US_Pacific
 ```
+
+As on 9front, `#/` has the mount points and the root tree goes after
+it, and `/tmp` is the user's `/usr/$user/tmp`.
 
 ASan + UBSan:
 

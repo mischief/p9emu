@@ -112,13 +112,28 @@ postboot(char *root)
 	kproc("bootsrv", bootsrvproc, arg);
 }
 
+/* Make a directory if it is not there. */
+static void
+mkdirq(char *path)
+{
+	int fd;
+
+	fd = syscreate(path, OREAD|OEXCL, DMDIR|0775);
+	if(fd >= 0)
+		sysclose(fd);
+}
+
 static void
 bootns(char *root, char *lib)
 {
 	char *r;
 
+	/* As 9front: #/ has the mount points, and the root tree goes after it. */
 	r = smprint("#U%s", root);
-	mustbind(r, "/", MREPL);
+	mustbind(r, "/", MAFTER);
+	free(r);
+	r = smprint("#U%s/rc", root);
+	mustbind(r, "/rc", MREPL);
 	free(r);
 	mustbind("#c", "/dev", MBEFORE);
 	mustbind("#e", "/env", MREPL|MCREATE);
@@ -133,6 +148,15 @@ bootns(char *root, char *lib)
 		print("p9emu-server: no %s/bin: %s\n", lib, up->syserrstr);
 	free(r);
 	mustbind("#U", "/root", MREPL);
+	/* As 9front's /lib/namespace: /tmp is the user's own. */
+	r = smprint("#U%s/usr/%s", root, eve);
+	mkdirq(r);
+	free(r);
+	r = smprint("#U%s/usr/%s/tmp", root, eve);
+	mkdirq(r);
+	if(sysbind(r, "/tmp", MREPL|MCREATE) < 0)
+		print("p9emu-server: no %s: %s\n", r, up->syserrstr);
+	free(r);
 	mustbind("#I", "/net", MAFTER);
 	mustbind("#a", "/net", MAFTER);
 	if(syschdir("/") < 0)
