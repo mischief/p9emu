@@ -46,6 +46,6 @@ dt_kern_src = files(
   'kern/devpipe.c', 'kern/devtls.c',
   'kern/error.c', 'kern/parse.c', 'kern/pgrp.c', 'kern/posix.c',
   'kern/procinit.c', 'kern/qio.c', 'kern/qlock.c', 'kern/rendez.c',
-  'kern/rwlock.c', 'kern/sleep.c', 'kern/sysfile.c',
+  'kern/sleep.c', 'kern/sysfile.c',
   'kern/waserror.c', 'posix-amd64/tas.c', 'exportfs/exportsrv.c',
 )
