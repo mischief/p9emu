@@ -258,6 +258,43 @@ hello(Conn *c)
 	return reply(c, up->pid, 0, nofd);
 }
 
+/*
+ * The namespace that processes started from Linux copy, if a process
+ * set it with "bootns" in its ctl file. Else they copy bootproc's.
+ */
+static struct {
+	QLock	lk;
+	Pgrp	*pgrp;
+	Chan	*slash;
+	Chan	*dot;
+} bootns;
+
+/* Make the namespace of p the one that later Linux clients copy. */
+void
+setbootns(Proc *p)
+{
+	Pgrp *pg, *opg;
+	Chan *slash, *dot, *oslash, *odot;
+
+	pg = newpgrp();
+	pgrpcpy(pg, p->pgrp, RFNAMEG);
+	slash = cclone(p->slash);
+	dot = cclone(p->dot);
+	qlock(&bootns.lk);
+	opg = bootns.pgrp;
+	oslash = bootns.slash;
+	odot = bootns.dot;
+	bootns.pgrp = pg;
+	bootns.slash = slash;
+	bootns.dot = dot;
+	qunlock(&bootns.lk);
+	if(opg != nil){
+		closepgrp(opg);
+		cclose(oslash);
+		cclose(odot);
+	}
+}
+
 /* A process started from Linux: a copy of the boot namespace. */
 static Proc*
 newbootchild(Conn *c)
@@ -268,7 +305,17 @@ newbootchild(Conn *c)
 	p->fgrp = dupfgrp(nil);
 	p->rgrp = newrgrp();
 	p->pgrp = newpgrp();
-	pgrpcpy(p->pgrp, bootproc->pgrp, RFNAMEG);
+	qlock(&bootns.lk);
+	if(bootns.pgrp != nil){
+		pgrpcpy(p->pgrp, bootns.pgrp, RFNAMEG);
+		p->slash = cclone(bootns.slash);
+		p->dot = cclone(bootns.dot);
+	}else{
+		pgrpcpy(p->pgrp, bootproc->pgrp, RFNAMEG);
+		p->slash = cclone(bootproc->slash);
+		p->dot = cclone(bootproc->dot);
+	}
+	qunlock(&bootns.lk);
 	p->arg = c;
 	p->egrp = newegrp();
 	envcpy(p->egrp, bootproc->egrp);
@@ -276,8 +323,6 @@ newbootchild(Conn *c)
 	if(p->sess == nil)
 		panic("no memory for a session");
 	p->sess->ref = 1;
-	p->slash = cclone(bootproc->slash);
-	p->dot = cclone(bootproc->dot);
 	return p;
 }
 

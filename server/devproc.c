@@ -413,7 +413,19 @@ procwrite(Chan *c, void *va, long n, vlong off)
 	case Qctl:
 		if(strncmp(buf, "kill", 4) == 0)
 			postnote(pc->proc, 0, "sys: killed", NExit);
-		else if(!ignoredctl(buf)){
+		else if(strcmp(buf, "bootns") == 0 || strcmp(buf, "bootns\n") == 0){
+			/*
+			 * p9emu: later Linux clients copy this namespace, as
+			 * after a diskless boot. The writer must share it.
+			 */
+			if(pc->proc->pgrp != up->pgrp || !iseve()){
+				unlock(&tablk);
+				error(Eperm);
+			}
+			unlock(&tablk);
+			setbootns(up);
+			return n;
+		}else if(!ignoredctl(buf)){
 			unlock(&tablk);
 			error(Ebadctl);
 		}

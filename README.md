@@ -194,7 +194,9 @@ A server whose boot file sets `bootargs=tls` or `bootargs=tcp` is
 diskless, as on 9front. Its root holds only the boot tree, which
 `mkroot.sh -b iso dir` installs. `p9emuboot` mounts the root from
 `$fs`, over TLS on port 17020 or 9P on port 564, and puts it in place
-of the boot tree. A cpu server reads its hostowner key from the
+of the boot tree. Then it writes `bootns` to its `/proc/$pid/ctl`, so
+that programs started later from Linux get the same namespace. A cpu
+server reads its hostowner key from the
 `$nvram` file, so it can make its own tickets before the auth server
 runs.
 
