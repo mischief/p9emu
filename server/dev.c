@@ -1,4 +1,4 @@
-/* drawterm kern/dev.c. */
+/* 9front sys/src/9/port/dev.c, built against drawterm's kernel. */
 #include	"u.h"
 #include	"lib.h"
 #include	"dat.h"
@@ -16,7 +16,7 @@ mkqid(Qid *q, vlong path, ulong vers, int type)
 }
 
 int
-devno(int c, int user)
+devno(int c)
 {
 	int i;
 
@@ -24,9 +24,6 @@ devno(int c, int user)
 		if(devtab[i]->dc == c)
 			return i;
 	}
-	if(user == 0)
-		panic("devno %C %#ux", c, c);
-
 	return -1;
 }
 
@@ -107,7 +104,7 @@ devattach(int tc, char *spec)
 
 	c = newchan();
 	mkqid(&c->qid, 0, 0, QTDIR);
-	c->type = devno(tc, 0);
+	c->type = devno(tc);
 	if(spec == nil)
 		spec = "";
 	n = 1+UTFmax+strlen(spec)+1;
@@ -137,6 +134,7 @@ devclone(Chan *c)
 	nc->umh = nil;
 	nc->aux = c->aux;
 	nc->mqid = c->mqid;
+	nc->mcp = c->mcp;
 	return nc;
 }
 
@@ -180,7 +178,7 @@ devwalk(Chan *c, Chan *nc, char **name, int nname, Dirtab *tab, int ntab, Devgen
 		if(strcmp(n, "..") == 0){
 			if((*gen)(nc, nil, tab, ntab, DEVDOTDOT, &dir) != 1){
 				print("devgen walk .. in dev%s %llux broken\n",
-					devtab[nc->type]->name, nc->qid.path);
+					devtab[c->type]->name, c->qid.path);
 				error("broken devgen");
 			}
 			nc->qid = dir.qid;
@@ -249,7 +247,7 @@ devstat(Chan *c, uchar *db, int n, Dirtab *tab, int ntab, Devgen *gen)
 					for(elem=p=c->path->s; *p; p++)
 						if(*p == '/')
 							elem = p+1;
-				devdir(c, c->qid, elem, 0, eve, DMDIR|0555, &dir);
+				devdir(c, c->qid, elem, 0, eve, 0555, &dir);
 				n = convD2M(&dir, db, n);
 				if(n == 0)
 					error(Ebadarg);
@@ -355,15 +353,9 @@ Return:
 }
 
 Chan*
-devcreate(Chan *c, char *name, int mode, ulong perm)
+devcreate(Chan*, char*, int, ulong)
 {
-	USED(c);
-	USED(name);
-	USED(mode);
-	USED(perm);
-
 	error(Eperm);
-	return 0;
 }
 
 Block*
@@ -400,36 +392,25 @@ devbwrite(Chan *c, Block *bp, ulong offset)
 }
 
 void
-devremove(Chan *c)
+devremove(Chan*)
 {
-	USED(c);
 	error(Eperm);
 }
 
 int
-devwstat(Chan *c, uchar *a, int n)
+devwstat(Chan*, uchar*, int)
 {
-	USED(c);
-	USED(a);
-	USED(n);
-
 	error(Eperm);
-	return 0;
 }
 
 void
-devpower(int a)
+devpower(int)
 {
-	USED(a);
 	error(Eperm);
 }
 
 int
-devconfig(int a, char *b, DevConf *c)
+devconfig(int, char *, DevConf *)
 {
-	USED(a);
-	USED(b);
-	USED(c);
 	error(Eperm);
-	return 0;
 }

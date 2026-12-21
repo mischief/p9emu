@@ -61,7 +61,7 @@ bootmount(char *new, int flag, char *spec)
 	}
 	if((flag&~MMASK) || (flag&MORDER) == (MBEFORE|MAFTER))
 		error(Ebadarg);
-	if(up->pgrp->noattach)
+	if(!canmount(up->pgrp))
 		error(Enoattach);
 	s = validnamedup(spec, 1);
 	free(s);
@@ -96,7 +96,7 @@ sysmount9(int fd, int afd, char *new, int flag, char *spec)
 char *
 bootspec(Mount *m)
 {
-	if(m->spec == nil || m->spec[0] != BOOTMARK)
+	if(m->spec[0] != BOOTMARK)
 		return nil;
 	return m->spec + 1;
 }

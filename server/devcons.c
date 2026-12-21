@@ -236,9 +236,9 @@ pprint(char *fmt, ...)
 	devtab[c->type]->write(c, buf, n, c->offset);
 	poperror();
 
-	lock(&c->ref.lk);
+	lock(c);
 	c->offset += n;
-	unlock(&c->ref.lk);
+	unlock(c);
 
 	return n;
 }

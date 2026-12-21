@@ -12,7 +12,7 @@ sleep(Rendez *r, int (*f)(void*), void *arg)
 
 	s = splhi();
 
-	lock(&r->lk);
+	lock(r);
 	lock(&up->rlock);
 	if(r->p){
 		print("double sleep %lud %lud\n", r->p->pid, up->pid);
@@ -33,7 +33,7 @@ sleep(Rendez *r, int (*f)(void*), void *arg)
 		 */
 		r->p = nil;
 		unlock(&up->rlock);
-		unlock(&r->lk);
+		unlock(r);
 	} else {
 		/*
 		 *  now we are committed to
@@ -46,7 +46,7 @@ sleep(Rendez *r, int (*f)(void*), void *arg)
 		/* m->cs++; */
 
 		unlock(&up->rlock);
-		unlock(&r->lk);
+		unlock(r);
 
 		procsleep();
 	}
@@ -68,7 +68,7 @@ wakeup(Rendez *r)
 
 	s = splhi();
 
-	lock(&r->lk);
+	lock(r);
 	p = r->p;
 
 	if(p != nil){
@@ -81,10 +81,65 @@ wakeup(Rendez *r)
 		procwakeup(p);
 		unlock(&p->rlock);
 	}
-	unlock(&r->lk);
+	unlock(r);
 
 	splx(s);
 
 	return p;
 }
 
+
+/* sleep, but no longer than ms milliseconds. */
+void
+tsleep(Rendez *r, int (*f)(void*), void *arg, ulong ms)
+{
+	int s, gone;
+
+	s = splhi();
+	lock(r);
+	lock(&up->rlock);
+	if(r->p)
+		print("double sleep %lud %lud\n", r->p->pid, up->pid);
+	r->p = up;
+	if((*f)(arg) || up->notepending){
+		r->p = nil;
+		unlock(&up->rlock);
+		unlock(r);
+	} else {
+		up->state = Wakeme;
+		up->r = r;
+		unlock(&up->rlock);
+		unlock(r);
+		if(!procsleepms(ms)){
+			lock(r);
+			lock(&up->rlock);
+			gone = r->p == up;
+			if(gone){
+				r->p = nil;
+				up->r = nil;
+				up->state = Running;
+			}
+			unlock(&up->rlock);
+			unlock(r);
+			procsleepend(gone);
+		}
+	}
+	if(up->notepending) {
+		up->notepending = 0;
+		splx(s);
+		error(Eintr);
+	}
+	splx(s);
+}
+
+/* For backoff delays only. */
+int
+nrand(int n)
+{
+	static ulong x = 2463534242UL;
+
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	return x % n;
+}

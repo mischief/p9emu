@@ -84,9 +84,7 @@ rforkgroups(Conn *c, ulong flag)
 	if(flag & (P9_RFNAMEG|P9_RFCNAMEG)){
 		opg = up->pgrp;
 		up->pgrp = newpgrp();
-		up->pgrp->noattach = opg->noattach;
-		if(flag & P9_RFNAMEG)
-			pgrpcpy(up->pgrp, opg);
+		pgrpcpy(up->pgrp, opg, flag & P9_RFNAMEG ? RFNAMEG : 0);
 		closepgrp(opg);
 	}
 	if(flag & P9_RFREND){
@@ -102,7 +100,7 @@ rforkgroups(Conn *c, ulong flag)
 		closeegrp(oeg);
 	}
 	if(flag & P9_RFNOMNT)
-		up->pgrp->noattach = 1;
+		devmask(up->pgrp, 1, nomntdevs);
 	if(flag & P9_RFNOTEG)
 		c->noteid = up->pid;
 	poperror();
@@ -252,7 +250,7 @@ hello(Conn *c)
 	if(p9emu_sock_recv_fds(c->fd, &q, sizeof q, hfd, 3) != sizeof q || q.nr != P9EMU_WIRE_HELLO)
 		return -1;
 	for(i = 0; i < 3; i++)
-		if(newfd(lfdchan((void*)(uintptr)hfd[i])) != i)
+		if(newfd(lfdchan((void*)(uintptr)hfd[i]), 0) != i)
 			return -1;
 	nofd[0] = nofd[1] = -1;
 	return reply(c, up->pid, 0, nofd);
@@ -268,7 +266,7 @@ newbootchild(Conn *c)
 	p->fgrp = dupfgrp(nil);
 	p->rgrp = newrgrp();
 	p->pgrp = newpgrp();
-	pgrpcpy(p->pgrp, bootproc->pgrp);
+	pgrpcpy(p->pgrp, bootproc->pgrp, RFNAMEG);
 	p->arg = c;
 	c->egrp = newegrp();
 	envcpy(c->egrp, bootegrp);

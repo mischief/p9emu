@@ -156,6 +156,50 @@ procsleep(void)
 	pthread_mutex_unlock(&op->mutex);
 }
 
+/* As procsleep, but give up after ms: 0 on timeout, with the sleep still counted. */
+int
+procsleepms(ulong ms)
+{
+	Oproc *op;
+	struct timespec ts;
+	int r;
+
+	op = (Oproc*)up->oproc;
+	clock_gettime(CLOCK_REALTIME, &ts);
+	ts.tv_sec += ms/1000;
+	ts.tv_nsec += (ms%1000)*1000000;
+	if(ts.tv_nsec >= 1000000000){
+		ts.tv_sec++;
+		ts.tv_nsec -= 1000000000;
+	}
+	r = 1;
+	pthread_mutex_lock(&op->mutex);
+	op->nsleep++;
+	while(op->nsleep > op->nwakeup)
+		if(pthread_cond_timedwait(&op->cond, &op->mutex, &ts) == ETIMEDOUT){
+			r = op->nsleep <= op->nwakeup;
+			break;
+		}
+	pthread_mutex_unlock(&op->mutex);
+	return r;
+}
+
+/* After a timeout: cancel the counted sleep, or wait for its wakeup. */
+void
+procsleepend(int cancel)
+{
+	Oproc *op;
+
+	op = (Oproc*)up->oproc;
+	pthread_mutex_lock(&op->mutex);
+	if(cancel)
+		op->nsleep--;
+	else
+		while(op->nsleep > op->nwakeup)
+			pthread_cond_wait(&op->cond, &op->mutex);
+	pthread_mutex_unlock(&op->mutex);
+}
+
 void
 procwakeup(Proc *p)
 {

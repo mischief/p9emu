@@ -35,8 +35,11 @@ dispatch. See README.md for the build, tests and file layout.
 - `kproc` shares the namespace and fds of the caller. A kernel process
   that a client request starts must close its fd group, or it keeps
   host pipes open.
-- The `sys*` wrappers in drawterm's sysfile.c put the error in
+- The `sys*` functions in syscall.c call 9front's syscalls in sysfile.c
+  (renamed `ksys*`, with a `va_list`). They put the error in
   `up->syserrstr`, and assert that no error label is set when they start.
+- QLock keeps drawterm's layout (`lk`, `hold`, `first`, `last`), because
+  the drawterm libraries share it. The code is 9front's qlock.c.
 
 ## Rules
 

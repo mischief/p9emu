@@ -26,22 +26,20 @@ setgroups(Conn *nc, Proc *p, ulong flag)
 	else if(flag & P9_RFCFDG)
 		p->fgrp = dupfgrp(nil);
 	else{
-		incref(&up->fgrp->ref);
+		incref(up->fgrp);
 		p->fgrp = up->fgrp;
 	}
 	if(flag & (P9_RFNAMEG|P9_RFCNAMEG)){
 		p->pgrp = newpgrp();
-		p->pgrp->noattach = up->pgrp->noattach;
-		if(flag & P9_RFNAMEG)
-			pgrpcpy(p->pgrp, up->pgrp);
+		pgrpcpy(p->pgrp, up->pgrp, flag & P9_RFNAMEG ? RFNAMEG : 0);
 	}else{
-		incref(&up->pgrp->ref);
+		incref(up->pgrp);
 		p->pgrp = up->pgrp;
 	}
 	if(flag & P9_RFREND)
 		p->rgrp = newrgrp();
 	else{
-		incref(&up->rgrp->ref);
+		incref(up->rgrp);
 		p->rgrp = up->rgrp;
 	}
 	if(flag & (P9_RFENVG|P9_RFCENVG)){
@@ -53,7 +51,7 @@ setgroups(Conn *nc, Proc *p, ulong flag)
 		incref(&nc->egrp->ref);
 	}
 	if(flag & P9_RFNOMNT)
-		p->pgrp->noattach = 1;
+		devmask(p->pgrp, 1, nomntdevs);
 	p->slash = cclone(up->slash);
 	p->dot = cclone(up->dot);
 }
@@ -195,7 +193,7 @@ execcommit(Conn *c, char *name, char *args, char *e)
 	f = up->fgrp;
 	for(i = 0; i <= f->maxfd; i++){
 		ch = f->fd[i];
-		if(ch != nil && (ch->flag & CCEXEC))
+		if(ch != nil && (f->flag[i] & CCEXEC))
 			sysclose(i);
 	}
 	return 0;

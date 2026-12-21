@@ -1,4 +1,4 @@
-/* drawterm kern/devmnt.c. */
+/* 9front sys/src/9/port/devmnt.c, built against drawterm's kernel. */
 #include	"u.h"
 #include	"lib.h"
 #include	"dat.h"
@@ -11,7 +11,7 @@
  * from the mount point has mchan set to c and holds a reference to it.
  */
 
-#define MAXRPC	(IOHDRSZ+32768)
+#define MAXRPC (IOHDRSZ+32768)	/* maximum size of any RPC */
 #define MAXRPC0 (IOHDRSZ+8192)	/* maximum size of Tversion/Rversion pair */
 
 struct Mntrpc
@@ -22,9 +22,36 @@ struct Mntrpc
 	Fcall 	reply;		/* Incoming reply */
 	Mnt*	m;		/* Mount device during rpc */
 	Rendez*	z;		/* Place to hang out */
+	Block*	w;		/* copy of write rpc for cache */
 	Block*	b;		/* reply blocks */
 	Mntrpc*	flushed;	/* message this one flushes */
 	char	done;		/* Rpc completed */
+};
+
+typedef struct Mntproc Mntproc;
+struct Mntproc
+{
+	Rendez;
+
+	Mnt	*m;
+	Mntrpc	*r;
+	void	*a;
+	void	(*f)(Mntrpc*, void*);
+};
+
+struct Mnt
+{
+	Lock;
+	/* references are counted using c->ref; channels on this mount point incref(c->mchan) == Mnt.c */
+	Chan	*c;		/* Channel to file service */
+	Proc	*rip;		/* Reader in progress */
+	Mntrpc	*queue;		/* Queue of pending requests on this channel */
+	Mntproc	defered[8];	/* Worker processes for defered RPCs (read ahead) */
+	ulong	id;		/* Multiplexer id for channel check */
+	int	msize;		/* data + IOHDRSZ */
+	Mnt	*list;		/* Free list */
+	char	*version;	/* 9P version */
+	Queue	*q;		/* input queue */
 };
 
 enum
@@ -32,11 +59,14 @@ enum
 	TAGSHIFT = 5,
 	TAGMASK = (1<<TAGSHIFT)-1,
 	NMASK = (64*1024)>>TAGSHIFT,
+
+	/* offset to data in Twrite request */
+	Twritehdr = BIT32SZ+BIT8SZ+BIT16SZ+BIT32SZ+BIT64SZ+BIT32SZ,
 };
 
 static struct Mntalloc
 {
-	Lock	lk;
+	Lock;
 	Mnt*	list;		/* Mount devices in use */
 	Mnt*	mntfree;	/* Free list */
 	Mntrpc*	rpcfree;
@@ -62,6 +92,8 @@ static void	mountmux(Mnt*, Mntrpc*);
 static void	mountrpc(Mnt*, Mntrpc*);
 static int	rpcattn(void*);
 
+#define cachedchan(c) (((c)->flag & CCACHE) != 0 && (c)->mcp != nil)
+
 char	Esbadstat[] = "invalid directory entry received from server";
 char	Enoversion[] = "version not established for mount channel";
 
@@ -75,6 +107,8 @@ mntreset(void)
 	fmtinstall('F', fcallfmt);
 	fmtinstall('D', dirfmt);
 /* We can't install %M since eipfmt does and is used in the kernel [sape] */
+
+	cinit();
 }
 
 /*
@@ -92,7 +126,7 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	uvlong oo;
 	char buf[128];
 
-	qlock(&c->umqlock);	/* make sure no one else does this until we've established ourselves */
+	eqlock(&c->umqlock);	/* make sure no one else does this until we've established ourselves */
 	if(waserror()){
 		qunlock(&c->umqlock);
 		nexterror();
@@ -148,16 +182,16 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	if(k == 0)
 		error("bad fversion conversion on send");
 
-	lock(&c->ref.lk);
+	lock(c);
 	oo = c->offset;
 	c->offset += k;
-	unlock(&c->ref.lk);
+	unlock(c);
 
 	l = devtab[c->type]->write(c, msg, k, oo);
 	if(l < k){
-		lock(&c->ref.lk);
+		lock(c);
 		c->offset -= k - l;
-		unlock(&c->ref.lk);
+		unlock(c);
 		error("short write in fversion");
 	}
 
@@ -166,9 +200,9 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 		l = devtab[c->type]->read(c, msg+k, MAXRPC0-k, c->offset);
 		if(l <= 0)
 			error("EOF receiving fversion reply");
-		lock(&c->ref.lk);
+		lock(c);
 		c->offset += l;
-		unlock(&c->ref.lk);
+		unlock(c);
 	}
 
 	l = convM2S(msg, k, &f);
@@ -198,19 +232,19 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	}
 
 	/* now build Mnt associated with this connection */
-	lock(&mntalloc.lk);
+	lock(&mntalloc);
 	m = mntalloc.mntfree;
 	if(m != nil)
 		mntalloc.mntfree = m->list;
 	else {
-		unlock(&mntalloc.lk);
+		unlock(&mntalloc);
 		m = malloc(sizeof(Mnt));
 		if(m == nil) {
 			qfree(q);
 			free(v);
 			exhausted("mount devices");
 		}
-		lock(&mntalloc.lk);
+		lock(&mntalloc);
 	}
 	m->list = mntalloc.list;
 	mntalloc.list = m;
@@ -218,7 +252,7 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	m->id = mntalloc.id++;
 	m->q = q;
 	m->msize = f.msize;
-	unlock(&mntalloc.lk);
+	unlock(&mntalloc);
 
 	if(returnlen > 0)
 		memmove(version, f.version, k);	/* length was checked above */
@@ -226,14 +260,14 @@ mntversion(Chan *c, char *version, int msize, int returnlen)
 	poperror();	/* msg */
 	free(msg);
 
-	lock(&m->lk);
+	lock(m);
 	m->queue = nil;
 	m->rip = nil;
 
 	c->flag |= CMSG;
 	c->mux = m;
 	m->c = c;
-	unlock(&m->lk);
+	unlock(m);
 
 	poperror();	/* c */
 	qunlock(&c->umqlock);
@@ -278,7 +312,7 @@ mntauth(Chan *c, char *spec)
 
 	c->qid = r->reply.aqid;
 	c->mchan = m->c;
-	incref(&m->c->ref);
+	incref(m->c);
 	c->mqid = c->qid;
 	c->mode = ORDWR;
 	c->iounit = m->msize-IOHDRSZ;
@@ -335,7 +369,7 @@ mntattach(Chan *c, Chan *ac, char *spec, int flags)
 
 	c->qid = r->reply.qid;
 	c->mchan = m->c;
-	incref(&m->c->ref);
+	incref(m->c);
 	c->mqid = c->qid;
 
 	poperror();	/* r */
@@ -349,11 +383,9 @@ mntattach(Chan *c, Chan *ac, char *spec, int flags)
 }
 
 static Chan*
-noattach(char *s)
+noattach(char *)
 {
-	USED(s);
 	error(Enoattach);
-	return nil;
 }
 
 static Chan*
@@ -362,9 +394,9 @@ mntchan(void)
 	Chan *c;
 
 	c = devattach('M', 0);
-	lock(&mntalloc.lk);
+	lock(&mntalloc);
 	c->dev = mntalloc.id++;
-	unlock(&mntalloc.lk);
+	unlock(&mntalloc);
 
 	if(c->mchan != nil)
 		panic("mntchan non-zero %p", c->mchan);
@@ -437,7 +469,7 @@ mntwalk(Chan *c, Chan *nc, char **name, int nname)
 		if(wq->clone != c){
 			wq->clone->type = c->type;
 			wq->clone->mchan = c->mchan;
-			incref(&c->mchan->ref);
+			incref(c->mchan);
 		}
 		if(r->reply.nwqid > 0)
 			wq->clone->qid = r->reply.wqid[r->reply.nwqid-1];
@@ -516,6 +548,12 @@ mntopencreate(int type, Chan *c, char *name, int omode, ulong perm)
 	poperror();
 	mntfree(r);
 
+	if(c->flag & CCACHE){
+		if(copen(c))
+		if(type == Tcreate || (omode&OTRUNC) != 0)
+			ctrunc(c);
+	}
+
 	return c;
 }
 
@@ -537,6 +575,7 @@ mntclunk(Chan *c, int t)
 	Mnt *m;
 	Mntrpc *r;
 
+	cclunk(c);
 	m = mntchk(c);
 	r = mntralloc(c);
 	if(waserror()) {
@@ -566,7 +605,7 @@ muxclose(Mnt *m)
 	qfree(m->q);
 	m->q = nil;
 
-	lock(&mntalloc.lk);
+	lock(&mntalloc);
 	l = &mntalloc.list;
 	for(f = *l; f != nil; f = f->list) {
 		if(f == m) {
@@ -577,7 +616,7 @@ muxclose(Mnt *m)
 	}
 	m->list = mntalloc.mntfree;
 	mntalloc.mntfree = m;
-	unlock(&mntalloc.lk);
+	unlock(&mntalloc);
 }
 
 static void
@@ -611,6 +650,11 @@ mntwstat(Chan *c, uchar *dp, int n)
 	mountrpc(m, r);
 	poperror();
 	mntfree(r);
+
+	if(c->flag & CCACHE)
+	if(GBIT64(&dp[STATFIXLEN-4*BIT16SZ-BIT64SZ]) != ~0ULL)
+		ctrunc(c);
+
 	return n;
 }
 
@@ -642,12 +686,109 @@ mntwrite(Chan *c, void *buf, long n, vlong off)
 	return mntrdwr(Twrite, c, buf, n, off);
 }
 
+static void
+mntcache(Mntrpc *r)
+{
+	ulong n, m;
+	vlong o;
+	Block *b;
+
+	n = r->request.count;
+	o = r->request.offset;
+	if(r->reply.count < n)
+		n = r->reply.count;
+	switch(r->reply.type){
+	case Rread:
+		for(b = r->b; n > 0 && b != nil; n -= m, b = b->next) {
+			m = BLEN(b);
+			if(n < m)
+				m = n;
+			cupdate(r->c, b->rp, m, o);
+			o += m;
+		}
+		break;
+	case Rwrite:
+		if((b = r->w) != nil)	/* saved Twrite request */
+			cwrite(r->c, b->rp + Twritehdr, n, o);
+		break;
+	}
+}
+
+static Block*
+mntbread(Chan *c, long n, ulong off)
+{
+	Mnt *m;
+ 	Mntrpc *r;
+	Block *b;
+
+	if(n > c->iounit || cachedchan(c))
+		return devbread(c, n, off);
+
+	m = mntchk(c);
+	r = mntralloc(c);
+	if(waserror()) {
+		mntfree(r);
+		nexterror();
+	}
+	r->request.type = Tread;
+	r->request.fid = c->fid;
+	r->request.offset = off;
+	r->request.count = n;
+	mountrpc(m, r);
+	b = concatblock(r->b);
+	r->b = nil;
+	if(r->reply.count < n)
+		n = r->reply.count;
+	if(BLEN(b) > n)
+		b->wp = b->rp + n;
+	mntfree(r);
+	poperror();
+
+	return b;
+}
+
+static long
+mntbwrite(Chan *c, Block *b, ulong off)
+{
+	Mnt *m;
+ 	Mntrpc *r;
+	long n;
+
+	n = BLEN(b);
+	if(n > c->iounit || cachedchan(c))
+		return devbwrite(c, b, off);
+
+	m = mntchk(c);
+	r = mntralloc(c);
+	if(waserror()) {
+		mntfree(r);
+		nexterror();
+	}
+	r->request.type = Twrite;
+	r->request.fid = c->fid;
+	r->request.offset = off;
+	r->request.count = n;
+	/* prepend Twrite header */
+	b = padblock(b, Twritehdr);
+	r->request.data = (char*)b->rp + Twritehdr;
+	r->w = b;
+	if(convS2M(&r->request, b->rp, BLEN(b)) <= 0)
+		error(Emsize);
+	mountrpc(m, r);
+	if(r->reply.count < n)
+		n = r->reply.count;
+	mntfree(r);
+	poperror();
+
+	return n;
+}
+
 static long
 mntrdwr(int type, Chan *c, void *buf, long n, vlong off)
 {
 	Mnt *m;
  	Mntrpc *r;
-	char *uba;
+	uchar *uba;
 	ulong cnt, nr, nreq;
 
 	m = mntchk(c);
@@ -659,6 +800,14 @@ mntrdwr(int type, Chan *c, void *buf, long n, vlong off)
 		if(nreq > c->iounit)
 			nreq = c->iounit;
 
+		if(type == Tread && cachedchan(c)) {
+			nr = cread(c, uba, nreq, off);
+			if(nr > 0) {
+				nreq = nr;
+				goto Next;
+			}
+		}
+
 		r = mntralloc(c);
 		if(waserror()) {
 			mntfree(r);
@@ -667,25 +816,251 @@ mntrdwr(int type, Chan *c, void *buf, long n, vlong off)
 		r->request.type = type;
 		r->request.fid = c->fid;
 		r->request.offset = off;
-		r->request.data = uba;
+		r->request.data = (char*)uba;
 		r->request.count = nreq;
 		mountrpc(m, r);
+		if(cachedchan(c))
+			mntcache(r);
 		nr = r->reply.count;
 		if(nr > nreq)
 			nr = nreq;
 		if(type == Tread)
-			nr = readblist(r->b, (uchar*)uba, nr, 0);
+			nr = readblist(r->b, uba, nr, 0);
 		mntfree(r);
 		poperror();
 
+	Next:
 		off += nr;
 		uba += nr;
 		cnt += nr;
 		n -= nr;
-		if(nr != nreq || n == 0)
+		if(nr != nreq || n == 0 || up->nnote)
 			break;
 	}
 	return cnt;
+}
+
+static int
+mntprocwork(void *a)
+{
+	Mntproc *p = a;
+	return p->f != nil;
+}
+
+static void
+mntproc(void *a)
+{
+	Mntproc *p = a;
+	Chan *c;
+	Mnt *m;
+
+	while(waserror())
+		;
+
+	m = p->m;
+	for(;;){
+		tsleep(p, mntprocwork, p, 500);
+
+		lock(m);
+		if(p->f == nil){
+			p->m = nil;
+			unlock(m);
+			pexit("no work", 1);
+		}
+		c = p->r->c;
+		unlock(m);
+
+		(*p->f)(p->r, p->a);
+
+		lock(m);
+		p->r = nil;
+		p->a = nil;
+		p->f = nil;
+		unlock(m);
+
+		cclose(c);
+	}
+}
+
+static int
+mntdefer(void (*f)(Mntrpc*, void*), Mntrpc *r, void *a)
+{
+	Mntproc *p;
+	Mnt *m;
+	int i;
+
+	m = mntchk(r->c);
+	lock(m);
+	for(i = 0; i < nelem(m->defered); i++){
+		p = &m->defered[i];
+		if(p->f != nil)
+			continue;
+
+		incref(r->c);
+		r->m = m;
+		p->r = r;
+		p->a = a;
+		p->f = f;
+
+		if(p->m == nil){
+			p->m = m;
+			unlock(m);
+			kproc("mntproc", mntproc, p);
+		} else {
+			unlock(m);
+			wakeup(p);
+		}
+		return 1;
+	}
+	unlock(m);
+	return 0;
+}
+
+static void
+rahproc(Mntrpc *r, void *a)
+{
+	Mntrah *rah = a;
+
+	if(!waserror()){
+		mountrpc(r->m, r);
+		poperror();
+	}
+	r->done = 2;
+	wakeup(rah);
+}
+
+static int
+rahdone(void *v)
+{
+	Mntrpc *r = v;
+	return r->done == 2;
+}
+
+static Mntrpc*
+rahfindrpc(Mntrah *rah, vlong off)
+{
+	Mntrpc *r;
+	int i, n;
+	vlong o;
+
+	for(i=0; i<nelem(rah->r); i++){
+		if((r = rah->r[i]) == nil)
+			continue;
+		n = r->request.count;
+		o = r->request.offset;
+		if(off >= o && off < o+n)
+			return r;
+	}
+	return nil;
+}
+
+void
+mntrahinit(Mntrah *rah)
+{
+	Mntrpc *r;
+	int i;
+
+	while(waserror())
+		;
+
+	for(i=0; i<nelem(rah->r); i++){
+		if((r = rah->r[i]) != nil){
+			while(!rahdone(r))
+				sleep(rah, rahdone, r);
+			rah->r[i] = nil;
+			mntfree(r);
+		}
+	}
+	rah->i = 0;
+
+	rah->off = 0;
+	rah->seq = 0;
+
+	poperror();
+}
+
+long
+mntrahread(Mntrah *rah, Chan *c, uchar *buf, long len, vlong off)
+{
+	Mntrpc *r, **rr;
+	vlong o, w, e;
+	long n, tot;
+
+	if(len <= 0)
+		return 0;
+	if(off != rah->off){
+		rah->off = off;
+		if(rahfindrpc(rah, off) == nil)
+			rah->seq = 0;
+	}
+	rah->off += len;
+	rah->seq += len;
+	if(rah->seq >= 2*c->iounit){
+		w = (off / c->iounit) * c->iounit;
+		e = w + rah->seq;
+		for(o = w; o < e; o += c->iounit){
+			if(rahfindrpc(rah, o) != nil)
+				continue;
+
+			rr = &rah->r[rah->i % nelem(rah->r)];
+			if((r = *rr) != nil){
+				if(!rahdone(r) || (r->request.offset >= w && r->request.offset < e))
+					break;
+				*rr = nil;
+				mntfree(r);
+			}
+
+			r = mntralloc(c);
+			r->request.type = Tread;
+			r->request.fid = c->fid;
+			r->request.offset = o;
+			r->request.count = c->iounit;
+			if(!mntdefer(rahproc, r, rah)){
+				mntfree(r);
+				break;
+			}
+			*rr = r;
+			rah->i++;
+		}
+	}
+
+	tot = 0;
+	while(len > 0 && (r = rahfindrpc(rah, off)) != nil){
+		while(!rahdone(r))
+			sleep(rah, rahdone, r);
+
+		switch(r->reply.type){
+		default:
+			error(Emountrpc);
+		case Rflush:
+			error(Eintr);
+		case Rerror:
+			error(r->reply.ename);
+		case Rread:
+			break;
+		}
+		mntcache(r);
+		n = r->request.count;
+		o = r->request.offset;
+		if(r->reply.count < n)
+			n = r->reply.count;
+		n -= (off - o);
+		if(n <= 0)
+			break;
+		if(len < n)
+			n = len;
+		n = readblist(r->b, buf, n, off - o);
+		buf += n;
+		off += n;
+		tot += n;
+		len -= n;
+	}
+	if(tot > 0){
+		rah->off -= len;
+		rah->seq -= len;
+	}
+
+	return tot;
 }
 
 static void
@@ -739,36 +1114,43 @@ mountio(Mnt *m, Mntrpc *r)
 		poperror();
 	}
 
-	lock(&m->lk);
+	lock(m);
 	r->z = &up->sleep;
 	r->m = m;
 	r->list = m->queue;
 	m->queue = r;
-	unlock(&m->lk);
+	unlock(m);
 
 	/* Transmit a file system rpc */
-	n = sizeS2M(&r->request);
-	b = allocb(n);
-	if(waserror()){
-		freeb(b);
-		nexterror();
+	if((b = r->w) != nil) {
+		/* Already converted by mntbwrite() */
+		r->w = nil;
+	} else {
+		n = sizeS2M(&r->request);
+		b = allocb(n);
+		if(waserror()){
+			freeb(b);
+			nexterror();
+		}
+		n = convS2M(&r->request, b->wp, n);
+		if(n <= 0 || n > m->msize)
+			error(Emsize);
+		b->wp += n;
+
+		/* Save request for mntcache() */
+		if(r->request.type == Twrite && cachedchan(r->c))
+			r->w = copyblock(b, n);
+
+		poperror();
 	}
-	n = convS2M(&r->request, b->wp, n);
-	if(n <= 0 || n > m->msize) {
-		print("mountio: proc %s %lud: convS2M returned %d for tag %d fid %d T%d\n",
-			up->text, up->pid, n, r->request.tag, r->request.fid, r->request.type);
-		error(Emountrpc);
-	}
-	b->wp += n;
-	poperror();
 	devtab[m->c->type]->bwrite(m->c, b, 0);
 
 	/* Gate readers onto the mount point one at a time */
 	for(;;) {
-		lock(&m->lk);
+		lock(m);
 		if(m->rip == nil)
 			break;
-		unlock(&m->lk);
+		unlock(m);
 		sleep(r->z, rpcattn, r);
 		if(r->done) {
 			poperror();
@@ -777,7 +1159,7 @@ mountio(Mnt *m, Mntrpc *r)
 		}
 	}
 	m->rip = up;
-	unlock(&m->lk);
+	unlock(m);
 	while(r->done == 0) {
 		if(mntrpcread(m, r) < 0)
 			error(Emountrpc);
@@ -817,8 +1199,8 @@ mntrpcread(Mnt *m, Mntrpc *r)
 
 	/* read in the rest of the message, avoid ridiculous (for now) message sizes */
 	len = GBIT32(nb->rp);
-	if(len > m->msize){
-		qdiscard(m->q, qlen(m->q));
+	if(len < BIT32SZ+BIT8SZ+BIT16SZ || len > m->msize){
+		qflush(m->q);
 		return -1;
 	}
 	if(doread(m, len) < 0)
@@ -878,14 +1260,14 @@ mntgate(Mnt *m)
 {
 	Mntrpc *q;
 
-	lock(&m->lk);
+	lock(m);
 	m->rip = nil;
 	for(q = m->queue; q != nil; q = q->list) {
 		if(q->done == 0)
 		if(wakeup(q->z))
 			break;
 	}
-	unlock(&m->lk);
+	unlock(m);
 }
 
 static void
@@ -894,7 +1276,7 @@ mountmux(Mnt *m, Mntrpc *r)
 	Mntrpc **l, *q;
 	Rendez *z;
 
-	lock(&m->lk);
+	lock(m);
 	l = &m->queue;
 	for(q = *l; q != nil; q = q->list) {
 		/* look for a reply to a message */
@@ -902,7 +1284,7 @@ mountmux(Mnt *m, Mntrpc *r)
 			*l = q->list;
 			if(q == r) {
 				q->done = 1;
-				unlock(&m->lk);
+				unlock(m);
 				return;
 			}
 			/*
@@ -913,16 +1295,17 @@ mountmux(Mnt *m, Mntrpc *r)
 			q->b = r->b;
 			r->b = nil;
 			z = q->z;
-			// coherence();
+			coherence();
 			q->done = 1;
 			wakeup(z);
-			unlock(&m->lk);
+			unlock(m);
 			return;
 		}
 		l = &q->list;
 	}
-	unlock(&m->lk);
-	print("unexpected reply tag %ud; type %d\n", r->reply.tag, r->reply.type);
+	unlock(m);
+	print("mnt: unexpected reply from %s tag %ud; type %d\n",
+		chanpath(m->c), r->reply.tag, r->reply.type);
 }
 
 /*
@@ -985,7 +1368,6 @@ alloctag(void)
 		return i<<TAGSHIFT | j;
 	}
 	panic("no friggin tags left");
-	return NOTAG;
 }
 
 static void
@@ -1004,42 +1386,44 @@ mntralloc(Chan *c)
 		new = malloc(sizeof(Mntrpc));
 		if(new == nil)
 			exhausted("mount rpc header");
-		lock(&mntalloc.lk);
+		lock(&mntalloc);
 		new->request.tag = alloctag();
 	} else {
-		lock(&mntalloc.lk);
+		lock(&mntalloc);
 		new = mntalloc.rpcfree;
 		if(new == nil) {
-			unlock(&mntalloc.lk);
+			unlock(&mntalloc);
 			goto Alloc;
 		}
 		mntalloc.rpcfree = new->list;
 		mntalloc.nrpcfree--;
 	}
 	mntalloc.nrpcused++;
-	unlock(&mntalloc.lk);
+	unlock(&mntalloc);
 	new->c = c;
 	new->done = 0;
 	new->flushed = nil;
 	new->b = nil;
+	new->w = nil;
 	return new;
 }
 
 static void
 mntfree(Mntrpc *r)
 {
+	freeb(r->w);
 	freeblist(r->b);
-	lock(&mntalloc.lk);
+	lock(&mntalloc);
 	mntalloc.nrpcused--;
 	if(mntalloc.nrpcfree < 32) {
 		r->list = mntalloc.rpcfree;
 		mntalloc.rpcfree = r;
 		mntalloc.nrpcfree++;
-		unlock(&mntalloc.lk);
+		unlock(&mntalloc);
 		return;
 	}
 	freetag(r->request.tag);
-	unlock(&mntalloc.lk);
+	unlock(&mntalloc);
 	free(r);
 }
 
@@ -1048,7 +1432,7 @@ mntqrm(Mnt *m, Mntrpc *r)
 {
 	Mntrpc **l, *f;
 
-	lock(&m->lk);
+	lock(m);
 	r->done = 1;
 
 	l = &m->queue;
@@ -1059,7 +1443,7 @@ mntqrm(Mnt *m, Mntrpc *r)
 		}
 		l = &f->list;
 	}
-	unlock(&m->lk);
+	unlock(m);
 }
 
 static Mnt*
@@ -1124,9 +1508,9 @@ Dev mntdevtab = {
 	mntcreate,
 	mntclose,
 	mntread,
-	devbread,
+	mntbread,
 	mntwrite,
-	devbwrite,
+	mntbwrite,
 	mntremove,
 	mntwstat,
 };

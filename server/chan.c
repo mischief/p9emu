@@ -1,4 +1,4 @@
-/* drawterm kern/chan.c. */
+/* 9front sys/src/9/port/chan.c, built against drawterm's kernel. */
 #include	"u.h"
 #include	"lib.h"
 #include	"dat.h"
@@ -13,7 +13,7 @@ enum
 
 static struct Chanalloc
 {
-	Lock	lk;
+	Lock;
 	int	fid;
 	Chan	*free;
 	Chan	*list;
@@ -51,26 +51,21 @@ isdotdot(char *p)
 	return p[0]=='.' && p[1]=='.' && p[2]=='\0';
 }
 
-int
+long
 incref(Ref *r)
 {
-	int x;
-	lock(&r->lk);
-	x = ++r->ref;
-	unlock(&r->lk);
-	return x;
+	return __atomic_add_fetch(&r->ref, 1, __ATOMIC_SEQ_CST);
 }
 
-int
+long
 decref(Ref *r)
 {
-	int x;
-	lock(&r->lk);
-	x = --r->ref;
-	unlock(&r->lk);
-	if(x < 0)
-		panic("decref, pc=0x%p", getcallerpc(&r));
-	return x;
+	long new;
+
+	new = __atomic_sub_fetch(&r->ref, 1, __ATOMIC_SEQ_CST);
+	if(new < 0)
+		panic("decref pc=%#p", getcallerpc(&r));
+	return new;
 }
 
 /*
@@ -149,6 +144,8 @@ chandevreset(void)
 		devtab[i]->reset();
 }
 
+static void closeproc(void*);
+
 void
 chandevinit(void)
 {
@@ -156,6 +153,7 @@ chandevinit(void)
 
 	for(i=0; devtab[i] != nil; i++)
 		devtab[i]->init();
+	kproc("closeproc", closeproc, nil);
 }
 
 void
@@ -175,27 +173,27 @@ newchan(void)
 {
 	Chan *c;
 
-	lock(&chanalloc.lk);
+	lock(&chanalloc);
 	c = chanalloc.free;
 	if(c != nil){
 		chanalloc.free = c->next;
 		c->next = nil;
 	} else {
-		unlock(&chanalloc.lk);
+		unlock(&chanalloc);
 		c = smalloc(sizeof(Chan));
-		lock(&chanalloc.lk);
+		lock(&chanalloc);
 		c->link = chanalloc.list;
 		chanalloc.list = c;
 	}
 	if(c->fid == 0)
 		c->fid = ++chanalloc.fid;
-	unlock(&chanalloc.lk);
+	unlock(&chanalloc);
 
 	/* if you get an error before associating with a dev,
 	   close calls rootclose, a nop */
 	c->type = 0;
 	c->flag = 0;
-	c->ref.ref = 1;
+	c->ref = 1;
 	c->dev = 0;
 	c->offset = 0;
 	c->devoffset = 0;
@@ -208,12 +206,14 @@ newchan(void)
 	c->nrock = 0;
 	c->mrock = 0;
 	c->ismtpt = 0;
+	c->mcp = nil;
 	c->mux = nil;
 	c->aux = nil;
 	c->mchan = nil;
 	memset(&c->mqid, 0, sizeof(c->mqid));
 	c->path = nil;
-
+	c->srvname = nil;
+	
 	return c;
 }
 
@@ -229,7 +229,7 @@ newpath(char *s)
 	p->alen = i+PATHSLOP;
 	p->s = smalloc(p->alen);
 	memmove(p->s, s, i+1);
-	p->ref.ref = 1;
+	p->ref = 1;
 
 	/*
 	 * Cannot use newpath for arbitrary names because the mtpt 
@@ -252,7 +252,7 @@ copypath(Path *p)
 	Path *pp;
 	
 	pp = smalloc(sizeof(Path));
-	pp->ref.ref = 1;
+	pp->ref = 1;
 	
 	pp->len = p->len;
 	pp->alen = p->alen;
@@ -265,7 +265,7 @@ copypath(Path *p)
 	for(i=0; i<pp->mlen; i++){
 		pp->mtpt[i] = p->mtpt[i];
 		if(pp->mtpt[i] != nil)
-			incref(&pp->mtpt[i]->ref);
+			incref(pp->mtpt[i]);
 	}
 
 	return pp;
@@ -276,7 +276,7 @@ pathclose(Path *p)
 {
 	int i;
 
-	if(p == nil || decref(&p->ref))
+	if(p == nil || decref(p))
 		return;
 	for(i=0; i<p->mlen; i++)
 		if(p->mtpt[i] != nil)
@@ -318,7 +318,7 @@ uniquepath(Path *p)
 {
 	Path *new;
 	
-	if(p->ref.ref > 1){
+	if(p->ref > 1){
 		/* copy on write */
 		new = copypath(p);
 		pathclose(p);
@@ -370,7 +370,7 @@ addelem(Path *p, char *s, Chan *from)
 		}
 		p->mtpt[p->mlen++] = from;
 		if(from != nil)
-			incref(&from->ref);
+			incref(from);
 	}
 	return p;
 }
@@ -402,30 +402,139 @@ chanfree(Chan *c)
 		cclose(c->mchan);
 		c->mchan = nil;
 	}
+	if(c->srvname != nil){
+		free(c->srvname);
+		c->srvname = nil;
+	}
 
 	pathclose(c->path);
 	c->path = nil;
 
-	lock(&chanalloc.lk);
+	lock(&chanalloc);
 	c->next = chanalloc.free;
 	chanalloc.free = c;
-	unlock(&chanalloc.lk);
+	unlock(&chanalloc);
+}
+
+/*
+ * Queue a chan to be closed by one of the clunk procs.
+ */
+struct {
+	Chan *head;
+	Chan *tail;
+	ulong nqueued;
+	ulong nclosed;	
+	Lock l;
+	QLock q;
+	Rendez r;
+} clunkq;
+
+static int
+clunkwork(void*)
+{
+	return clunkq.head != nil;
+}
+
+static void
+closechanq(Chan *c)
+{
+	lock(&clunkq.l);
+	clunkq.nqueued++;
+	c->next = nil;
+	if(clunkq.head != nil)
+		clunkq.tail->next = c;
+	else
+		clunkq.head = c;
+	clunkq.tail = c;
+	unlock(&clunkq.l);
+	wakeup(&clunkq.r);
+}
+
+static Chan*
+closechandeq(void)
+{
+	Chan *c;
+
+	lock(&clunkq.l);
+	c = clunkq.head;
+	if(c != nil) {
+		clunkq.head = c->next;
+		clunkq.nclosed++;
+	}
+	unlock(&clunkq.l);
+	return c;
+}
+
+static void
+closeproc(void *)
+{
+	Chan *c;
+
+	for(;;){
+		c = closechandeq();
+		if(c == nil) {
+			qlock(&clunkq.q);
+			if(!waserror()) {
+				tsleep(&clunkq.r, clunkwork, nil, 500);
+				poperror();
+			}
+			c = closechandeq();
+			if(c == nil) {
+				if(clunkq.q.first != nil) {
+					qunlock(&clunkq.q);
+					pexit("no work", 1);
+				}
+				qunlock(&clunkq.q);
+				continue;
+			}
+			if(clunkq.q.first == nil) {
+				if(!waserror()) {
+					kproc("closeproc", closeproc, nil);
+					poperror();
+				}
+			}
+			qunlock(&clunkq.q);
+		}
+		if(!waserror()){
+			devtab[c->type]->close(c);
+			poperror();
+		}
+		chanfree(c);
+	}
 }
 
 void
 cclose(Chan *c)
 {
-	if(c == nil || c->ref.ref < 1 || c->flag&CFREE)
+	if(c == nil || c->ref < 1 || c->flag&CFREE)
 		panic("cclose %#p", getcallerpc(&c));
 
-	if(decref(&c->ref))
+	if(decref(c))
 		return;
+
+	if(devtab[c->type]->dc == L'M')
+	if((c->flag&COPEN) == 0 || (c->flag&(CRCLOSE|CCACHE)) == CCACHE)
+	if((c->qid.type&(QTEXCL|QTMOUNT|QTAUTH)) == 0)
+	if((clunkq.nqueued - clunkq.nclosed) < 64){
+		closechanq(c);
+		return;
+	}
 
 	if(!waserror()){
 		devtab[c->type]->close(c);
 		poperror();
 	}
 	chanfree(c);
+}
+
+void
+ccloseq(Chan *c)
+{
+	if(c == nil || c->ref < 1 || c->flag&CFREE)
+		panic("ccloseq %#p", getcallerpc(&c));
+
+	if(decref(c) == 0)
+		closechanq(c);
 }
 
 /*
@@ -436,7 +545,7 @@ cunique(Chan *c)
 {
 	Chan *nc;
 
-	if(c->ref.ref != 1){
+	if(c->ref != 1){
 		nc = cclone(c);
 		cclose(c);
 		c = nc;
@@ -490,10 +599,14 @@ newmhead(Chan *from)
 {
 	Mhead *mh;
 
-	mh = smalloc(sizeof(Mhead));
-	mh->ref.ref = 1;
+	mh = malloc(sizeof(Mhead));
+	if(mh == nil)
+		error(Enomem);
+	mh->ref = 1;
+	mh->mount = &mh->simple;
 	mh->from = from;
-	incref(&from->ref);
+	incref(from);
+	setmalloctag(mh, getcallerpc(&from));
 	return mh;
 }
 
@@ -508,19 +621,22 @@ putmhead(Mhead *m)
 {
 	if(m == nil)
 		return;
-	if(decref(&m->ref))
+	if(decref(m))
 		return;
-	assert(m->mount == nil);
 	cclose(m->from);
+	while(m->nmount > 0)
+		mountfree(m->mount[--m->nmount]);
+	if(m->mount != &m->simple)
+		free(m->mount);
 	free(m);
 }
 
 int
 cmount(Chan *new, Chan *old, int flag, char *spec)
 {
-	int order;
-	Mhead *m, **l, *mh;
-	Mount *nm, *f, *um;
+	int order, nn, oo, i;
+	Mhead *m, **l, *umh;
+	Mount **nm, *um;
 	Pgrp *pg;
 
 	if(old->umh != nil)
@@ -530,87 +646,133 @@ cmount(Chan *new, Chan *old, int flag, char *spec)
 		error(Emount);
 
 	order = flag&MORDER;
-
 	if((old->qid.type&QTDIR) == 0 && order != MREPL)
 		error(Emount);
 
-	nm = newmount(new, flag, spec);
-	mh = new->umh;
-	if(mh != nil) {
-		rlock(&mh->lock);
-		if(waserror()) {
-			runlock(&mh->lock);
-			mountfree(nm);
+	nn = 1;
+	umh = new->umh;
+	if(umh != nil){
+		rlock(&umh->lock);
+		if(waserror()){
+			runlock(&umh->lock);
 			nexterror();
 		}
-		um = mh->mount;
-		if(um != nil){
+		if(umh->nmount > 0) {
 			/*
 			 * Do not bind when the old directory is a union. Check
 			 * mh->mount->next, so a plain mount point still takes
 			 * "bind -c /root /", and check mflag for "mount fd /root".
 			 */
-			if((flag&MCREATE) != 0 && (um->next != nil || (um->mflag&MCREATE) == 0))
+			um = umh->mount[0];
+			if((flag&MCREATE) != 0 && (umh->nmount > 1 || (um->mflag&MCREATE) == 0))
 				error(Emount);
-
-			/*
-			 *  copy a union when binding it onto a directory
-			 */
-			f = nm;
-			for(um = um->next; um != nil; um = um->next){
-				f->next = newmount(um->to, order==MREPL? MAFTER: order, um->spec);
-				f = f->next;
-			}
 		}
-		runlock(&mh->lock);
-		poperror();
+
+		/* copy a union when binding it onto a directory */
+		if(umh->nmount > 1)
+			nn = umh->nmount;
+		else {
+			runlock(&umh->lock);
+			poperror();
+			umh = nil;
+		}
 	}
 
 	pg = up->pgrp;
 	wlock(&pg->ns);
+	if(waserror()){
+		wunlock(&pg->ns);
+		nexterror();
+	}
 	l = &MOUNTH(pg, old->qid);
 	for(m = *l; m != nil; m = m->hash){
 		if(eqchan(m->from, old, 1))
 			break;
 		l = &m->hash;
 	}
-	if(m == nil){
-		/*
-		 *  nothing mounted here yet.  create a mount
-		 *  head and add to the hash table.
-		 */
+	if(m == nil) {
 		m = newmhead(old);
-		/*
-		 *  if this is a union mount, add the old
-		 *  node to the mount chain.
-		 */
-		if(order != MREPL)
-			m->mount = newmount(old, 0, nil);
-		*l = m;
-	}
-	wlock(&m->lock);
-	um = m->mount;
-	if(um != nil && order == MAFTER){
-		for(f = um; f->next != nil; f = f->next)
-			;
-		f->next = nm;
-		um = nil;
-	} else {
-		if(order != MREPL){
-			for(f = nm; f->next != nil; f = f->next)
-				;
-			f->next = um;
-			um = nil;
+		if(waserror()){
+			pg->mountid -= m->nmount;
+			putmhead(m);
+			nexterror();
 		}
-		m->mount = nm;
+		if(order != MREPL)
+			m->mount[m->nmount++] = newmount(old, 0, nil, pg->mountid++);
+	} else if(m == umh)
+		error(Emount);
+
+	wlock(&m->lock);
+	if(waserror()){
+		wunlock(&m->lock);
+		nexterror();
 	}
-	order = nm->mountid;
+
+	if(order == MREPL && nn == 1){
+		um = newmount(new, flag, spec, pg->mountid);
+		while(m->nmount > 0)
+			mountfree(m->mount[--m->nmount]);
+		m->simple = um;
+		nm = &m->simple;
+	} else {
+		nm = malloc((nn+(order != MREPL? m->nmount: 0))*sizeof(Mount*));
+		if(nm == nil)
+			error(Enomem);
+		oo = (order == MAFTER)? m->nmount: 0;
+		if(waserror()){
+			while(nn > 0)
+				mountfree(nm[--nn + oo]);
+			free(nm);
+			nexterror();
+		}
+		if(order == MBEFORE) {
+			/* add in reverse temporal (mountid) order */
+			nm[0] = newmount(new, flag, spec, pg->mountid+nn-1);
+			if(umh != nil) for(i=1; i < nn; i++){
+				um = umh->mount[i];
+				nm[i] = newmount(um->to, order, um->spec, pg->mountid+nn-i-1);
+			}
+			memmove(nm+nn, m->mount, m->nmount*sizeof(Mount*));
+		} else {
+			nm[oo] = newmount(new, flag, spec, pg->mountid);
+			if(umh != nil) for(i=1; i < nn; i++){
+				um = umh->mount[i];
+				nm[oo+i] = newmount(um->to, MAFTER, um->spec, pg->mountid+i);
+			}
+			if(order == MREPL) {
+				while(m->nmount > 0)
+					mountfree(m->mount[--m->nmount]);
+			} else {
+				memmove(nm, m->mount, m->nmount*sizeof(Mount*));
+			}
+		}
+		poperror();
+	}
+
+	if(m->mount != &m->simple)
+		free(m->mount);
+	m->mount = nm;
+	m->nmount += nn;
 	wunlock(&m->lock);
+	poperror();
+
+	/* add mhead to hash chain */
+	if(*l != m){
+		assert(*l == nil);
+		*l = m;
+		poperror();
+	}
+	pg->mountid += nn;
+	pgrpupdate(pg);
 	wunlock(&pg->ns);
+	poperror();
 
-	mountfree(um);
+	if(umh != nil){
+		runlock(&umh->lock);
+		poperror();
+	}
 
-	return order;
+	return 0;
 }
 
 void
@@ -618,7 +780,9 @@ cunmount(Chan *mnt, Chan *mounted)
 {
 	Pgrp *pg;
 	Mhead *m, **l;
-	Mount *f, **p;
+	Mount *f;
+	Chan *to;
+	int i;
 
 	if(mnt->umh != nil)	/* should not happen */
 		print("cunmount newp extra umh %p has %p\n", mnt, mnt->umh);
@@ -644,36 +808,36 @@ cunmount(Chan *mnt, Chan *mounted)
 		error(Eunmount);
 	}
 
-	wlock(&m->lock);
-	f = m->mount;
 	if(mounted == nil){
 		*l = m->hash;
-		m->mount = nil;
-		wunlock(&m->lock);
+		pgrpupdate(pg);
 		wunlock(&pg->ns);
-		mountfree(f);
 		putmhead(m);
 		return;
 	}
-	for(p = &m->mount; f != nil; f = f->next){
-		if(eqchan(f->to, mounted, 1) ||
-		  (f->to->mchan != nil && eqchan(f->to->mchan, mounted, 1))){
-			*p = f->next;
-			f->next = nil;
-			if(m->mount == nil){
+
+	wlock(&m->lock);
+	for(i = 0; i < m->nmount; i++){
+		f = m->mount[i];
+		to = f->to;
+		if(eqchan(to, mounted, 1) ||
+		  (to->mchan != nil && eqchan(to->mchan, mounted, 1))){
+			memmove(m->mount+i, m->mount+i+1, (--m->nmount - i)*sizeof(Mount*));
+			if(m->nmount == 0){
 				*l = m->hash;
 				wunlock(&m->lock);
+				pgrpupdate(pg);
 				wunlock(&pg->ns);
 				mountfree(f);
 				putmhead(m);
 				return;
 			}
 			wunlock(&m->lock);
+			pgrpupdate(pg);
 			wunlock(&pg->ns);
 			mountfree(f);
 			return;
 		}
-		p = &f->next;
 	}
 	wunlock(&m->lock);
 	wunlock(&pg->ns);
@@ -686,7 +850,7 @@ cclone(Chan *c)
 	Chan *nc;
 	Walkqid *wq;
 
-	if(c == nil || c->ref.ref < 1 || c->flag&CFREE)
+	if(c == nil || c->ref < 1 || c->flag&CFREE)
 		panic("cclone: %#p", getcallerpc(&c));
 	wq = devtab[c->type]->walk(c, nil, nil, 0);
 	if(wq == nil)
@@ -694,7 +858,7 @@ cclone(Chan *c)
 	nc = wq->clone;
 	free(wq);
 	if((nc->path = c->path) != nil)
-		incref(&c->path->ref);
+		incref(c->path);
 	return nc;
 }
 
@@ -710,12 +874,11 @@ findmount(Chan **cp, Mhead **mp, int type, int dev, Qid qid)
 	rlock(&pg->ns);
 	for(m = MOUNTH(pg, qid); m != nil; m = m->hash){
 		if(eqchantdqid(m->from, type, dev, qid, 1)){
+			to = uniondir(m, 0);
+			if(to == nil)
+				break;
 			if(mp != nil)
-				incref(&m->ref);
-			rlock(&m->lock);
-			to = m->mount->to;
-			incref(&to->ref);
-			runlock(&m->lock);
+				incref(m);
 			runlock(&pg->ns);
 			if(mp != nil){
 				putmhead(*mp);
@@ -750,7 +913,7 @@ domount(Chan **cp, Mhead **mp, Path **path)
 			print("domount: path %s has mlen==%d\n", p->s, p->mlen);
 		else{
 			from = (*mp)->from;
-			incref(&from->ref);
+			incref(from);
 			lc = &p->mtpt[p->mlen-1];
 			if(*lc != nil)
 				cclose(*lc);
@@ -771,13 +934,13 @@ undomount(Chan *c, Path *path)
 {
 	Chan *nc;
 
-	if(path->ref.ref != 1 || path->mlen == 0)
+	if(path->ref != 1 || path->mlen == 0)
 		print("undomount: path %s ref %ld mlen %d caller %#p\n",
 			path->s, path->ref, path->mlen, getcallerpc(&c));
 
 	if(path->mlen > 0 && (nc = path->mtpt[path->mlen-1]) != nil){
-		cclose(c);
 		path->mtpt[path->mlen-1] = nil;
+		cclose(c);
 		c = nc;
 	}
 	return c;
@@ -802,7 +965,6 @@ ewalk(Chan *c, Chan *nc, char **name, int nname)
  * Either walks all the way or not at all.  No partial results in *cp.
  * *nerror is the number of names to display in an error message.
  */
-static char Edoesnotexist[] = "does not exist";
 int
 walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 {
@@ -810,13 +972,12 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 	Chan *c, *nc, *mtpt;
 	Path *path;
 	Mhead *mh, *nmh;
-	Mount *f;
 	Walkqid *wq;
 
 	c = *cp;
-	incref(&c->ref);
+	incref(c);
 	path = c->path;
-	incref(&path->ref);
+	incref(path);
 	mh = nil;
 
 	/*
@@ -831,9 +992,9 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 			if(nerror)
 				*nerror = nhave;
 			pathclose(path);
+			putmhead(mh);
 			cclose(c);
 			kstrcpy(up->errstr, Enotdir, ERRMAX);
-			putmhead(mh);
 			return -1;
 		}
 		ntry = nnames - nhave;
@@ -860,26 +1021,22 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 		if((wq = ewalk(c, nil, names+nhave, ntry)) == nil){
 			/* try a union mount, if any */
 			if(mh != nil && !nomount){
-				/*
-				 * mh->mount->to == c, so start at mh->mount->next
-				 */
-				rlock(&mh->lock);
-				if((f = mh->mount) != nil)
-					f = f->next;
-				for(; f != nil; f = f->next)
-					if((wq = ewalk(f->to, nil, names+nhave, ntry)) != nil){
-						type = f->to->type;
-						dev = f->to->dev;
+				for(i = 1; (nc = uniondir(mh, i)) != nil; i++){
+					if((wq = ewalk(nc, nil, names+nhave, ntry)) != nil){
+						type = nc->type;
+						dev = nc->dev;
+						cclose(nc);
 						break;
 					}
-				runlock(&mh->lock);
+					cclose(nc);
+				}
 			}
 			if(wq == nil){
-				cclose(c);
-				pathclose(path);
 				if(nerror)
 					*nerror = nhave+1;
+				pathclose(path);
 				putmhead(mh);
+				cclose(c);
 				return -1;
 			}
 		}
@@ -905,26 +1062,26 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 				}
 			}
 			if(nc == nil){	/* no mount points along path */
-				if(wq->clone == nil){
-					cclose(c);
+				nc = wq->clone;
+				if(nc == nil){
 					pathclose(path);
+					putmhead(mh);
+					cclose(c);
 					if(wq->nqid == 0 || (wq->qid[wq->nqid-1].type&QTDIR) != 0){
 						if(nerror)
 							*nerror = nhave+wq->nqid+1;
-						kstrcpy(up->errstr, Edoesnotexist, ERRMAX);
+						kstrcpy(up->errstr, Enonexist, ERRMAX);
 					}else{
 						if(nerror)
 							*nerror = nhave+wq->nqid;
 						kstrcpy(up->errstr, Enotdir, ERRMAX);
 					}
 					free(wq);
-					putmhead(mh);
 					return -1;
 				}
 				n = wq->nqid;
-				nc = wq->clone;
 			}else{		/* stopped early, at a mount point */
-				assert(didmount);
+				assert(didmount && nc != nil);
 				if(wq->clone != nil){
 					cclose(wq->clone);
 					wq->clone = nil;
@@ -938,50 +1095,55 @@ walk(Chan **cp, char **names, int nnames, int nomount, int *nerror)
 				path = addelem(path, names[nhave+i], mtpt);
 			}
 		}
-		cclose(c);
-		c = nc;
+		free(wq);
 		putmhead(mh);
 		mh = nmh;
-		free(wq);
+		cclose(c);
+		c = nc;
 	}
-	putmhead(mh);
-	c = cunique(c);
-
-	pathclose(c->path);
-	c->path = path;
-
-	cclose(*cp);
-	*cp = c;
 	if(nerror)
 		*nerror = nhave;
+	putmhead(mh);
+	c = cunique(c);
+	pathclose(c->path);
+	c->path = path;
+	cclose(*cp);
+	*cp = c;
 	return 0;
 }
 
-/*
- * c is a mounted non-creatable directory.  find a creatable one.
- */
 Chan*
-createdir(Chan *c, Mhead *m)
+uniondir(Mhead *m, int index)
 {
-	Chan *nc;
-	Mount *f;
+	Chan *c = nil;
 
 	rlock(&m->lock);
-	if(waserror()){
-		runlock(&m->lock);
-		nexterror();
+	if((uint)index < m->nmount){
+		c = m->mount[index]->to;
+		incref(c);
 	}
-	for(f = m->mount; f != nil; f = f->next){
+	runlock(&m->lock);
+	return c;
+}
+
+Chan*
+createdir(Mhead *m)
+{
+	Chan *c;
+	int i;
+
+	rlock(&m->lock);
+	for(i = 0; i < m->nmount; i++){
+		Mount *f = m->mount[i];
 		if((f->mflag&MCREATE) != 0){
-			nc = cclone(f->to);
+			c = f->to;
+			incref(c);
 			runlock(&m->lock);
-			poperror();
-			cclose(c);
-			return nc;
+			return c;
 		}
 	}
-	error(Enocreate);
-	return 0;
+	runlock(&m->lock);
+	return nil;
 }
 
 void
@@ -1045,7 +1207,7 @@ parsename(char *aname, Elemlist *e)
 	}
 }
 
-static void
+_Noreturn void
 namelenerror(char *aname, int len, char *err)
 {
 	char *ename, *name, *next;
@@ -1088,14 +1250,8 @@ namelenerror(char *aname, int len, char *err)
 		snprint(up->genbuf, sizeof up->genbuf, "...%.*s",
 			utfnlen(name, ename-name), name);
 	}				
-	snprint(up->errstr, ERRMAX, "%#q %s", up->genbuf, err);
+	snprint(up->errstr, ERRMAX, "%s: %#q", err, up->genbuf);
 	nexterror();
-}
-
-void
-nameerror(char *name, char *err)
-{
-	namelenerror(name, strlen(name), err);
 }
 
 /*
@@ -1114,7 +1270,7 @@ namec(char *aname, int amode, int omode, ulong perm)
 	Elemlist e;
 	Rune r;
 	Mhead *m;
-	char *createerr, tmperrbuf[ERRMAX];
+	char *err;
 	char *name;
 
 	if(aname[0] == '\0')
@@ -1135,12 +1291,11 @@ namec(char *aname, int amode, int omode, ulong perm)
 	switch(name[0]){
 	case '/':
 		c = up->slash;
-		incref(&c->ref);
+		incref(c);
 		break;
 	
 	case '#':
 		nomount = 1;
-		up->genbuf[0] = '\0';
 		n = 0;
 		while(*name != '\0' && (*name != '/' || n < 2)){
 			if(n >= sizeof(up->genbuf)-1)
@@ -1148,23 +1303,26 @@ namec(char *aname, int amode, int omode, ulong perm)
 			up->genbuf[n++] = *name++;
 		}
 		up->genbuf[n] = '\0';
-		/*
-		 * noattach is sandboxing. Allowed: | (own pipes),
-		 * d (own fds), e (own environment). Also allowed but
-		 * wider: c (cons and consctl), p (unprotected processes).
-		 */
 		n = chartorune(&r, up->genbuf+1)+1;
-		if(up->pgrp->noattach && utfrune("|decp", r)==nil)
-			error(Enoattach);
-		t = devno(r, 1);
-		if(t == -1)
+		t = devno(r);
+		if(t < 0)
 			error(Ebadsharp);
+		/*
+		 * When sandboxing, unmounting a sharp from a union is a valid
+		 * operation even if the device is blocked.
+		 * Doing any walks down the device could leak information
+		 * about the existence of files.
+		 */
+		if((amode != Aunmount || up->genbuf[n] || *name)
+		&& devmasked(up->pgrp, t))
+			error(Enoattach);
+
 		c = devtab[t]->attach(up->genbuf+n);
 		break;
 
 	default:
 		c = up->dot;
-		incref(&c->ref);
+		incref(c);
 		break;
 	}
 
@@ -1184,13 +1342,15 @@ namec(char *aname, int amode, int omode, ulong perm)
 		 */
 		if(e.nerror == 0)
 			nexterror();
-		strcpy(tmperrbuf, up->errstr);
 		if(e.off[e.nerror]==0)
 			print("nerror=%d but off=%d\n",
 				e.nerror, e.off[e.nerror]);
 		len = e.prefix+e.off[e.nerror];
 		free(e.off);
-		namelenerror(aname, len, tmperrbuf);
+		err = up->errstr;
+		up->errstr = up->syserrstr;
+		up->syserrstr = err;
+		namelenerror(aname, len, err);
 	}
 
 	/*
@@ -1229,6 +1389,14 @@ namec(char *aname, int amode, int omode, ulong perm)
 		error("cannot exec directory");
 
 	switch(amode){
+	case Aunmount:
+		/*
+		 * When unmounting, the channel must be opend when not a directory
+		 * in order to get the real chan from something like /srv/cs or /fd/0.
+		 */ 
+		if((c->qid.type&QTDIR) == 0)
+			goto Open;
+		/* wet floor */
 	case Abind:
 		/* no need to maintain path - cannot dotdot an Abind */
 		m = nil;
@@ -1249,7 +1417,7 @@ namec(char *aname, int amode, int omode, ulong perm)
 	Open:
 		/* save&update the name; domount might change c */
 		path = c->path;
-		incref(&path->ref);
+		incref(path);
 		if(waserror()){
 			pathclose(path);
 			nexterror();
@@ -1281,10 +1449,11 @@ namec(char *aname, int amode, int omode, ulong perm)
 
 		case Aopen:
 		case Acreate:
+		case Aunmount:
 			/* only save the mount head if it's a multiple element union */
 			if(m != nil) {
 				rlock(&m->lock);
-				if(m->mount != nil && m->mount->next != nil) {
+				if(m->nmount > 1) {
 					c->umh = m;
 					runlock(&m->lock);
 				} else {
@@ -1297,9 +1466,6 @@ namec(char *aname, int amode, int omode, ulong perm)
 			saveregisters();
 
 			c = devtab[c->type]->open(c, omode&~OCEXEC);
-
-			if(omode & OCEXEC)
-				c->flag |= CCEXEC;
 			if(omode & ORCLOSE)
 				c->flag |= CRCLOSE;
 			break;
@@ -1347,11 +1513,13 @@ namec(char *aname, int amode, int omode, ulong perm)
 		m = nil;
 		cnew = nil;	/* is this assignment necessary? */
 		if(!waserror()){	/* try create */
-			if(!nomount && findmount(&cnew, &m, c->type, c->dev, c->qid))
-				cnew = createdir(cnew, m);
-			else{
+			if(!nomount && findmount(&cnew, &m, c->type, c->dev, c->qid)) {
+				cclose(cnew);
+				if((cnew = createdir(m)) == nil)
+					error(Enocreate);
+			} else {
 				cnew = c;
-				incref(&cnew->ref);
+				incref(cnew);
 			}
 
 			/*
@@ -1363,14 +1531,12 @@ namec(char *aname, int amode, int omode, ulong perm)
 			cnew = cunique(cnew);
 			pathclose(cnew->path);
 			cnew->path = c->path;
-			incref(&cnew->path->ref);
+			incref(cnew->path);
 
 			cnew = devtab[cnew->type]->create(cnew, e.elems[e.nelems-1], omode&~(OEXCL|OCEXEC), perm);
-			poperror();
-			if(omode & OCEXEC)
-				cnew->flag |= CCEXEC;
 			if(omode & ORCLOSE)
 				cnew->flag |= CRCLOSE;
+			poperror();
 			putmhead(m);
 			cclose(c);
 			c = cnew;
@@ -1379,19 +1545,22 @@ namec(char *aname, int amode, int omode, ulong perm)
 		}
 
 		/* create failed */
-		cclose(cnew);
 		putmhead(m);
+		if(cnew != nil)
+			cclose(cnew);
 		if(omode & OEXCL)
 			nexterror();
 		/* save error */
-		createerr = up->errstr;
-		up->errstr = tmperrbuf;
+		err = up->errstr;
+		up->errstr = up->syserrstr;
+		up->syserrstr = err;
 		/* note: we depend that walk does not error */
-		if(walk(&c, e.elems+e.nelems-1, 1, nomount, nil) < 0){
-			up->errstr = createerr;
-			error(createerr);	/* report true error */
-		}
-		up->errstr = createerr;
+		if(walk(&c, e.elems+e.nelems-1, 1, nomount, nil) < 0)
+			error(err);	/* report true error */
+		/* restore error */
+		err = up->syserrstr;
+		up->syserrstr = up->errstr;
+		up->errstr = err;
 		omode |= OTRUNC;
 		goto Open;
 
@@ -1447,7 +1616,12 @@ validname0(char *aname, int slashok, int dup, uintptr pc)
 	Rune r;
 
 	name = aname;
-	ename = memchr(name, 0, (1<<16));
+	if((uintptr)name < KZERO){
+		if(!dup)
+			print("warning: validname called from %#p with user pointer", pc);
+		ename = vmemchr(name, 0, (1<<16));
+	}else
+		ename = memchr(name, 0, (1<<16));
 
 	if(ename==nil || ename-name>=(1<<16))
 		error(Etoolong);
@@ -1537,5 +1711,4 @@ dirchanstat(Chan *c)
 		poperror();
 	}
 	error(Eshortstat);
-	return nil;
 }

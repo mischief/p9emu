@@ -22,6 +22,9 @@ typedef struct Mntrpc	Mntrpc;
 typedef struct Mntwalk	Mntwalk;
 typedef struct Mnt	Mnt;
 typedef struct Mhead	Mhead;
+typedef struct Mntrah	Mntrah;
+typedef struct Mindex	Mindex;
+typedef struct Mntcache Mntcache;
 typedef struct Path	Path;
 typedef struct Pgrps	Pgrps;
 typedef struct Pgrp	Pgrp;
@@ -57,13 +60,12 @@ struct Label
 
 struct Ref
 {
-	Lock lk;
 	long	ref;
 };
 
 struct Rendez
 {
-	Lock lk;
+	Lock;
 	Proc	*p;
 };
 
@@ -100,11 +102,12 @@ enum
 	Amount,				/* to be mounted or mounted upon */
 	Acreate,			/* is to be created */
 	Aremove,			/* will be removed by caller */
+	Aunmount,			/* unmount arg[0] */
 
 	COPEN	= 0x0001,		/* for i/o */
 	CMSG	= 0x0002,		/* the message channel for a mount */
 /*	CCREATE	= 0x0004,		permits creation if c->mnt */
-	CCEXEC	= 0x0008,		/* close on exec */
+	CCEXEC	= 0x0008,		/* close on exec (per file descriptor) */
 	CFREE	= 0x0010,		/* not in use */
 	CRCLOSE	= 0x0020,		/* remove on close */
 	CCACHE	= 0x0080,		/* client cache */
@@ -147,8 +150,8 @@ struct Bpool
 
 struct Chan
 {
-	Ref	ref;
-	Lock	lk;
+	Ref;
+	Lock;
 	Chan*	next;			/* allocation */
 	Chan*	link;
 	vlong	offset;			/* in fd */
@@ -170,6 +173,7 @@ struct Chan
 	int	mrock;
 	QLock	rockqlock;
 	int	ismtpt;
+	Mntcache*mcp;			/* Mount cache pointer */
 	Mnt*	mux;			/* Mnt for clients using me for messages */
 	union {
 		void*	aux;
@@ -178,11 +182,12 @@ struct Chan
 	Chan*	mchan;			/* channel to mounted server */
 	Qid	mqid;			/* qid of root of mount point */
 	Path*	path;
+	char*	srvname;		/* /srv/name when posted */
 };
 
 struct Path
 {
-	Ref	ref;
+	Ref;
 	char	*s;
 	Chan	**mtpt;			/* mtpt history */
 	int	len;			/* strlen(s) */
@@ -247,38 +252,39 @@ struct Mntwalk				/* state for /proc/#/ns */
 
 struct Mount
 {
-	ulong	mountid;
-	Mount*	next;
-	Mhead*	head;
-	Mount*	copy;
-	Mount*	order;
+	uvlong	id;			/* index order in pgrp */
 	Chan*	to;			/* channel replacing channel */
 	int	mflag;
-	char	*spec;
+	char	spec[1];		/* space for \0 in sizeof(Mount) */
 };
 
 struct Mhead
 {
-	Ref ref;
+	Ref;
 	RWlock	lock;
 	Chan*	from;			/* channel mounted upon */
-	Mount*	mount;			/* what's mounted upon it */
 	Mhead*	hash;			/* Hash chain */
+	Mount*	simple;			/* avoid allocation for nmont == 1 */
+	Mount**	mount;			/* what's mounted upon it */
+	int nmount;
 };
 
-struct Mnt
+struct Mntrah
 {
-	Lock lk;
-	/* references are counted using c->ref; channels on this mount point incref(c->mchan) == Mnt.c */
-	Chan	*c;		/* Channel to file service */
-	Proc	*rip;		/* Reader in progress */
-	Mntrpc	*queue;		/* Queue of pending requests on this channel */
-	ulong	id;		/* Multiplexer id for channel check */
-	Mnt	*list;		/* Free list */
-	int	flags;		/* cache */
-	int	msize;		/* data + IOHDRSZ */
-	char	*version;			/* 9P version */
-	Queue	*q;		/* input queue */
+	Rendez;
+
+	vlong	off;
+	vlong	seq;
+	ulong	vers;
+
+	uint	i;
+	Mntrpc	*r[8];
+};
+
+struct Mindex
+{
+	Mhead	*head;
+	Mount	*mount;
 };
 
 enum
@@ -301,16 +307,22 @@ enum
 
 struct Pgrp
 {
-	Ref ref;				/* also used as a lock when mounting */
-	int	noattach;
-	QLock	debug;			/* single access via devproc.c */
+	Ref;
 	RWlock	ns;			/* Namespace n read/one write lock */
+
+	uchar	devmask[256/8];		/* Room for 256 devices */
+
 	Mhead	*mnthash[MNTHASH];
+
+	uvlong	mountid;		/* Mount.id generator */
+	Mindex	*index;			/* for generating /proc/n/ns */
+	int	nindex;
 };
 
 struct Rgrp
 {
-	Ref ref;
+	Ref;
+	Lock;
 	Proc	*rendhash[RENDHASH];	/* Rendezvous tag hash */
 };
 
@@ -336,8 +348,10 @@ struct Evalue
 
 struct Fgrp
 {
-	Ref	ref;
+	Ref;
+	Lock;
 	Chan	**fd;
+	uchar	*flag;			/* per file-descriptor flags (CCEXEC) */
 	int	nfd;			/* number allocated */
 	int	maxfd;			/* highest fd in use */
 	int	exceed;			/* debugging */
@@ -360,6 +374,16 @@ enum
 	QueueingR,
 	QueueingW,
 };
+
+enum
+{
+	Proc_exitme = 1,
+	RFNAMEG = 1<<0,		/* pgrpcpy: copy the mounts */
+};
+
+/* Server strings are never user memory: validnamedup copies none. */
+#define KZERO	0
+#define coherence()	__sync_synchronize()
 
 struct Proc
 {
@@ -397,6 +421,10 @@ struct Proc
 
 	Proc	*qnext;
 	QLock	*eql;		/* interruptible eqlock */
+	int	procctl;	/* Proc_exitme when the process is killed */
+	Fgrp	*closingfgrp;	/* for forceclosefgrp */
+	int	nnote;		/* notes pending; the client holds them */
+	char	*psstate;	/* what the process is doing */
 
 	void	(*fn)(void*);
 	void	*arg;

@@ -641,6 +641,8 @@ srvwrite(Chan *c, void *va, long n, vlong)
 		error(Ebadusefd);
 
 	sp->chan = c1;
+	if(c1->srvname == nil)
+		kstrdup(&c1->srvname, c->path->s);
 
 	wunlock(&srvlk);
 	poperror();

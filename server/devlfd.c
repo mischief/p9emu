@@ -19,7 +19,7 @@ lfdchan(void *fd)
 	Chan *c;
 	
 	c = newchan();
-	c->type = devno('L', 0);
+	c->type = devno('L');
 	c->aux = fd;
 	c->path = newpath("fd");
 	c->mode = ORDWR;
@@ -34,7 +34,7 @@ lfdchan(void *fd)
 int
 lfdfd(int fd)
 {
-	return newfd(lfdchan((void*)(uintptr)fd));
+	return newfd(lfdchan((void*)(uintptr)fd), 0);
 }
 
 static Chan*

@@ -36,7 +36,7 @@ cat-file)
 	;;
 cat-missing)
 	run "$bin/cat" /nonexistent 2> "$tmp/err" && exit 1
-	grep -q "can't open /nonexistent: '/nonexistent' file does not exist" "$tmp/err"
+	grep -q "can't open /nonexistent: file does not exist: '/nonexistent'" "$tmp/err"
 	;;
 echo)
 	out=$(run "$bin/echo" -n a 'b c') || exit 1
@@ -53,7 +53,7 @@ rc-pipe)
 rc-status)
 	# The child's exits string comes back through await.
 	out=$(run "$bin/rc" -c 'cat /nonexistent >[2]/dev/null; echo $status') || exit 1
-	case $out in *"/nonexistent' file does not exist"*) ;; *) echo "$out"; exit 1 ;; esac
+	case $out in *"file does not exist: '/nonexistent'"*) ;; *) echo "$out"; exit 1 ;; esac
 	;;
 wait-times)
 	# The wait message has the child's CPU times, and rc's status adds them.

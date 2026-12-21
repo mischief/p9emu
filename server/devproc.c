@@ -183,34 +183,39 @@ nstext(Pgrp *pg)
 {
 	Mount *t, *cm;
 	Mhead *f, *mh;
-	ulong minid, best;
-	char flag[10], *s, *l, *u;
-	int i;
+	uvlong minid, best;
+	char flag[10], *s, *l, *u, *srv;
+	int i, j;
 
 	s = smprint("");
 	rlock(&pg->ns);
 	for(minid = 0;; minid = best+1){
-		best = ~(ulong)0;
+		best = ~(uvlong)0;
 		cm = nil;
 		mh = nil;
 		for(i = 0; i < MNTHASH; i++)
 			for(f = pg->mnthash[i]; f != nil; f = f->hash)
-				for(t = f->mount; t != nil; t = t->next)
-					if(t->mountid >= minid && t->mountid < best){
-						best = t->mountid;
+				for(j = 0; j < f->nmount; j++){
+					t = f->mount[j];
+					if(t->id >= minid && t->id < best){
+						best = t->id;
 						cm = t;
 						mh = f;
 					}
+				}
 		if(cm == nil)
 			break;
 		int2flag(cm->mflag, flag);
 		if(bootspec(cm) != nil)
 			l = smprint(*bootspec(cm) ? "mount %s '#s/boot' %q %q\n" : "mount %s '#s/boot' %q\n",
 				flag, mh->from->path->s, bootspec(cm));
-		else if(strcmp(cm->to->path->s, "#M") == 0)
-			l = smprint(cm->spec && *cm->spec ? "mount %s %q %q %q\n" : "mount %s %q %q\n",
-				flag, cm->to->mchan->path->s, mh->from->path->s,
-				cm->spec ? cm->spec : "");
+		else if(strcmp(cm->to->path->s, "#M") == 0){
+			srv = cm->to->mchan->srvname;
+			if(srv == nil)
+				srv = cm->to->mchan->path->s;
+			l = smprint(*cm->spec ? "mount %s %q %q %q\n" : "mount %s %q %q\n",
+				flag, srv, mh->from->path->s, cm->spec);
+		}
 		else
 			l = smprint("bind %s %q %q\n", flag, cm->to->path->s, mh->from->path->s);
 		u = smprint("%s%s", s, l);
@@ -261,15 +266,15 @@ procread(Chan *c, void *va, long n, vlong off)
 		break;
 	case Qns:
 		pg = pc->proc->pgrp;
-		incref(&pg->ref);
+		incref(pg);
 		dot = pc->proc->dot;
-		incref(&dot->ref);
+		incref(dot);
 		break;
 	case Qfd:
 		fg = pc->proc->fgrp;
-		incref(&fg->ref);
+		incref(fg);
 		dot = pc->proc->dot;
-		incref(&dot->ref);
+		incref(dot);
 		break;
 	default:
 		unlock(&tablk);
@@ -286,7 +291,7 @@ procread(Chan *c, void *va, long n, vlong off)
 	}
 	if(fg != nil){
 		s = smprint("%s\n", dot->path->s);
-		lock(&fg->ref.lk);
+		lock(fg);
 		for(i = 0; i <= fg->maxfd; i++){
 			if((f = fg->fd[i]) == nil)
 				continue;
@@ -295,7 +300,7 @@ procread(Chan *c, void *va, long n, vlong off)
 			free(s);
 			s = t;
 		}
-		unlock(&fg->ref.lk);
+		unlock(fg);
 		closefgrp(fg);
 		cclose(dot);
 	}

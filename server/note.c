@@ -29,7 +29,7 @@ procinterrupt(Proc *p)
 		return;
 
 	/* A rendezvous: take p off the tag list, as 9front's postnote does. */
-	lock(&p->rgrp->ref.lk);
+	lock(p->rgrp);
 	if(p->state == Rendezvous){
 		for(l = &REND(p->rgrp, (uintptr)p->rendtag); *l != nil; l = &(*l)->rendhash)
 			if(*l == p){
@@ -40,21 +40,21 @@ procinterrupt(Proc *p)
 				break;
 			}
 	}
-	unlock(&p->rgrp->ref.lk);
+	unlock(p->rgrp);
 
 	for(;;){
 		lock(&p->rlock);
 		r = p->r;
 		if(r == nil)
 			break;
-		if(canlock(&r->lk)){
+		if(canlock(r)){
 			if(p->state == Wakeme && r->p == p){
 				p->r = nil;
 				r->p = nil;
 				p->state = Running;
 				procwakeup(p);
 			}
-			unlock(&r->lk);
+			unlock(r);
 			break;
 		}
 		unlock(&p->rlock);

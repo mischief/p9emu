@@ -27,8 +27,9 @@ place that holds the per-process namespaces: the server.
 The server holds the kernel in `server/`. It started from drawterm's
 `kern/`, which runs the Plan 9 kernel on POSIX threads with `up` from
 thread-local storage, and devfs-posix.c for host files. Files move to
-their 9front port/ versions one at a time: devsrv, devdup, qio and
-devpipe are 9front's now. A full /sys/src build checks each step.
+their 9front port/ versions one at a time: chan, pgrp, dev, devmnt,
+sysfile, qlock, qio, allocb, devpipe, devsrv and devdup are 9front's
+now. The mount cache (cache.c) is a stub. A full /sys/src build checks each step.
 
 Each Plan 9 process has one server thread. The client sends a syscall
 to it, and the thread runs the kernel code with `up` set to that

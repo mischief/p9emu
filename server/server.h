@@ -66,6 +66,9 @@ void bootmntinit(int fd, char *root);
 int sysmount9(int fd, int afd, char *new, int flag, char *spec);
 char *bootspec(Mount *m);
 
+/* RFNOMNT leaves these devices, as in 9front's sysrfork. */
+#define nomntdevs "|decp"
+
 /* conn.c */
 extern Proc *bootproc;
 void serve(int lfd);

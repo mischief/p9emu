@@ -47,6 +47,7 @@ struct Conv
 {
 	int	x;
 	Ref	r;
+	Lock	rlk;		/* guards r and the owner check */
 	int	sfd;
 	int	perm;
 	char	owner[KNAMELEN];
@@ -321,11 +322,11 @@ ipopen(Chan *c, int omode)
 		p = &proto[PROTO(c->qid)];
 		lock(&p->l);
 		cv = p->conv[CONV(c->qid)];
-		lock(&cv->r.lk);
+		lock(&cv->rlk);
 		if((perm & (cv->perm>>6)) != perm) {
 			if(strcmp(up->user, cv->owner) != 0 ||
 		 	  (perm & cv->perm) != perm) {
-				unlock(&cv->r.lk);
+				unlock(&cv->rlk);
 				unlock(&p->l);
 				error(Eperm);
 			}
@@ -335,7 +336,7 @@ ipopen(Chan *c, int omode)
 			memmove(cv->owner, up->user, KNAMELEN);
 			cv->perm = 0660;
 		}
-		unlock(&cv->r.lk);
+		unlock(&cv->rlk);
 		unlock(&p->l);
 		break;
 	case Qlisten:
@@ -602,7 +603,7 @@ protoclone(Proto *p, char *user, int nfd)
 			c = mallocz(sizeof(Conv), 1);
 			if(c == 0)
 				error(Enomem);
-			lock(&c->r.lk);
+			lock(&c->rlk);
 			c->r.ref = 1;
 			c->p = p;
 			c->x = pp - p->conv;
@@ -610,12 +611,12 @@ protoclone(Proto *p, char *user, int nfd)
 			*pp = c;
 			break;
 		}
-		lock(&c->r.lk);
+		lock(&c->rlk);
 		if(c->r.ref == 0) {
 			c->r.ref++;
 			break;
 		}
-		unlock(&c->r.lk);
+		unlock(&c->rlk);
 	}
 	if(pp >= ep) {
 		unlock(&p->l);
@@ -633,7 +634,7 @@ protoclone(Proto *p, char *user, int nfd)
 	c->rport = 0;
 	c->sfd = nfd;
 
-	unlock(&c->r.lk);
+	unlock(&c->rlk);
 	unlock(&p->l);
 	poperror();
 	return c;
