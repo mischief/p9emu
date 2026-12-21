@@ -5,7 +5,7 @@ dt_args = ['-w', '-fplan9-extensions', '-Wno-implicit-function-declaration', '-W
   '-Wno-incompatible-pointer-types', '-DPTHREAD', '-D_THREAD_SAFE', '-D_REENTRANT', '-fno-sanitize-trap=all',
   '-fno-sanitize=undefined']
 dt_opts = ['c_std=gnu11', 'warning_level=0', 'werror=false']
-dt_inc = include_directories('.', 'include', 'kern')
+dt_inc = include_directories('.', 'include')
 
 dt_libc = static_library('dtlibc',
   run_command('sh', '-c', 'ls libc/*.c', check: true).stdout().strip().split('\n'),
@@ -39,13 +39,4 @@ dt_libdraw = static_library('dtdraw',
   override_options: dt_opts,
 )
 
-dt_kern_src = files(
-  'kern/alloc.c', 'kern/allocb.c', 'kern/chan.c', 'kern/data.c', 'kern/dev.c',
-  'kern/devip.c',
-  'kern/devdraw.c', 'kern/devkbd.c', 'kern/devmnt.c',
-  'kern/devtls.c',
-  'kern/error.c', 'kern/parse.c', 'kern/pgrp.c', 'kern/posix.c',
-  'kern/procinit.c', 'kern/qlock.c', 'kern/rendez.c',
-  'kern/sleep.c', 'kern/sysfile.c',
-  'kern/waserror.c', 'posix-amd64/tas.c', 'exportfs/exportsrv.c',
-)
+dt_kern_src = files('posix-amd64/tas.c', 'exportfs/exportsrv.c')

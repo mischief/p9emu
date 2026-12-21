@@ -6,10 +6,14 @@ srv_args = ['-DPTHREAD', '-D_THREAD_SAFE', '-D_REENTRANT', '-fno-sanitize-trap=a
   '-Wno-missing-braces', '-Wno-parentheses', '-Wno-sign-conversion']
 srv_opts = ['c_std=gnu11', 'warning_level=1', 'werror=true']
 
-# Changed copies of drawterm and 9front files build with drawterm's flags.
-dt_kern = static_library('dtkern', dt_kern_src, 'devcons.c', 'devdup.c', 'devenv.c',
-  'devfs.c', 'devip-posix.c', 'devlfd.c', 'devmouse.c', 'exportfs.c', 'exportq.c',
-  'bootmnt.c', 'rwlock.c', 'qio.c', 'devpipe.c', 'devroot.c', 'devsrv.c', 'stub.c',
+# The kernel: copies of drawterm and 9front files, with drawterm's flags.
+dt_kern = static_library('dtkern', dt_kern_src,
+  'alloc.c', 'allocb.c', 'bootmnt.c', 'chan.c', 'data.c', 'dev.c', 'devcons.c',
+  'devdraw.c', 'devdup.c', 'devenv.c', 'devfs.c', 'devip.c', 'devip-posix.c',
+  'devkbd.c', 'devlfd.c', 'devmnt.c', 'devmouse.c', 'devpipe.c', 'devroot.c',
+  'devsrv.c', 'devtls.c', 'error.c', 'exportfs.c', 'exportq.c', 'parse.c',
+  'pgrp.c', 'posix.c', 'procinit.c', 'qio.c', 'qlock.c', 'rendez.c', 'rwlock.c',
+  'sleep.c', 'stub.c', 'sysfile.c', 'waserror.c',
   include_directories: dt_inc,
   c_args: dt_args,
   override_options: dt_opts,

@@ -24,12 +24,11 @@ place that holds the per-process namespaces: the server.
   find it by a socket path. The first client starts it if no server
   is running.
 
-The server runs kernel code from drawterm's `kern/`: chan.c, pgrp.c,
-sysfile.c, devmnt.c, devpipe.c, devenv.c, devcons.c, devroot.c, and
-devfs-posix.c for host files. drawterm already runs this code on POSIX
-threads, with `up` from thread-local storage. drawterm has no devproc,
-devsrv or devdup; these come from 9front port/. Where 9front port/ is
-newer, take the 9front version.
+The server holds the kernel in `server/`. It started from drawterm's
+`kern/`, which runs the Plan 9 kernel on POSIX threads with `up` from
+thread-local storage, and devfs-posix.c for host files. Files move to
+their 9front port/ versions one at a time: devsrv, devdup, qio and
+devpipe are 9front's now. A full /sys/src build checks each step.
 
 Each Plan 9 process has one server thread. The client sends a syscall
 to it, and the thread runs the kernel code with `up` set to that
@@ -132,7 +131,6 @@ Large reads and writes can use a shared buffer for each process later.
    signals. `Tos.pid` holds the Plan 9 pid.
 4. **Many instances.** One server is one "machine". Two servers with two
    socket paths are two machines, as with two Wine prefixes.
-5. **Kernel source.** drawterm `kern/` against 9front `port/`: drawterm
-   already has the host-thread layer and devfs. 9front port/ is newer.
-   Start from drawterm, and compare file by file when a difference
-   matters.
+5. **Kernel source.** The kernel started from drawterm `kern/`, which
+   has the host-thread layer and devfs. It moves to 9front `port/`
+   file by file.

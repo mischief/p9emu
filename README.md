@@ -9,8 +9,9 @@ dispatch (`PR_SYS_DISPATCH_INCLUSIVE_ON`, Linux 6.17 or later) sends each
 syscall from the Plan 9 text to a SIGSYS handler.
 
 Syscalls on names, fds and the namespace go to `p9emu-server`, which runs
-drawterm's copy of the Plan 9 kernel file code (chan.c, pgrp.c,
-sysfile.c, devmnt.c and others). One client connection is one Plan 9
+the Plan 9 kernel file code (chan.c, pgrp.c, sysfile.c, devmnt.c and
+others) on host threads. It started from drawterm's copy, and parts are
+now 9front's. One client connection is one Plan 9
 process. See [docs/design.md](docs/design.md) and
 [docs/wire.md](docs/wire.md).
 
@@ -120,5 +121,5 @@ on the a.out header parser.
 | `lib/remote.c`, `lib/sock.c` | connection to the server |
 | `lib/wire.h`, `lib/p9sys.h` | message format; Plan 9 syscall numbers and flags |
 | `src/main.c` | client command line |
-| `server/` | server: boot namespace, one thread for each connection |
-| `third_party/drawterm/` | unchanged drawterm kern, libc and libip (MIT) |
+| `server/` | server: the kernel, boot namespace, one thread for each connection |
+| `third_party/drawterm/` | unchanged drawterm, for libc, libsec, libdraw and libip (MIT) |

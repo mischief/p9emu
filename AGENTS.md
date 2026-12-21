@@ -21,13 +21,15 @@ dispatch. See README.md for the build, tests and file layout.
 
 ## Server
 
-- `server/` uses drawterm's headers and Plan 9 C. Include `u.h` first:
+- `server/` holds the kernel: copies of drawterm `kern/` files, and
+  9front `port/` files built against them. Its `dat.h` and `fns.h` are
+  its own. Plan 9 C. Include `u.h` first:
   system headers before it redefine `_XOPEN_SOURCE`. After `lib.h`,
   `long` is `int` and `listen` is `pm_listen`, so socket code lives in
   `lib/sock.c`.
-- Do not change files in `third_party/drawterm/`. Replace a file in
-  `server/` and drop it from `third_party/drawterm/meson.build`.
-- To port a 9front device, copy it to `server/`. The drawterm library
+- Do not change files in `third_party/drawterm/`; it builds only the
+  libraries now.
+- To port a 9front file, replace its copy in `server/`. The kernel
   builds with `-fplan9-extensions` for unnamed struct members. `ulong` is
   32 bits there, but `~0UL` is 64 bits: write `~(ulong)0`.
 - `kproc` shares the namespace and fds of the caller. A kernel process
