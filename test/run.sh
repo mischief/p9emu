@@ -29,9 +29,9 @@ cat-stdin)
 	[ "$out" = "$(printf 'hello\nworld')" ]
 	;;
 cat-file)
-	# Host files are under /root in the namespace.
+	# Host files are under /mnt/term in the namespace.
 	head -c 200000 /dev/urandom > "$tmp/in"
-	run "$bin/cat" "/root$tmp/in" "/root$tmp/in" > "$tmp/out" || exit 1
+	run "$bin/cat" "/mnt/term$tmp/in" "/mnt/term$tmp/in" > "$tmp/out" || exit 1
 	cat "$tmp/in" "$tmp/in" | cmp -s - "$tmp/out"
 	;;
 cat-missing)
@@ -143,7 +143,7 @@ rfork-n)
 	;;
 union)
 	mkdir -p "$tmp/u" && echo x > "$tmp/u/hello"
-	out=$(run "$bin/rc" -c "bind -a /root$tmp/u /bin; cat /bin/hello") || exit 1
+	out=$(run "$bin/rc" -c "bind -a /mnt/term$tmp/u /bin; cat /bin/hello") || exit 1
 	[ "$out" = x ]
 	;;
 env-boot)
@@ -176,11 +176,11 @@ note-sigint)
 	# start it with SIGINT ignored.
 	set -m
 	cp "$(dirname "$0")/p9/notes.c" "$tmp/notes.c" || exit 1
-	run "$bin/rc" -c "cd /root$tmp && 6c notes.c && 6l -o notes notes.6" || exit 1
+	run "$bin/rc" -c "cd /mnt/term$tmp && 6c notes.c && 6l -o notes notes.6" || exit 1
 	mkfifo "$tmp/fifo" || exit 1
 	exec 3<>"$tmp/fifo"
 	for m in block stdin; do
-		"$emu" -s "$sock" "$bin/rc" -c "fn sigint { echo caught }; /root$tmp/notes $m; echo after" \
+		"$emu" -s "$sock" "$bin/rc" -c "fn sigint { echo caught }; /mnt/term$tmp/notes $m; echo after" \
 			<&3 > "$tmp/out" &
 		c=$!
 		for i in $(seq 50); do grep -q ready "$tmp/out" && break; sleep 0.1; done
@@ -194,7 +194,7 @@ note-sigint)
 note-cc)
 	# Build a test program with 9front's compiler, then check alarm and faults.
 	cp "$(dirname "$0")/p9/notes.c" "$tmp/notes.c" || exit 1
-	out=$(run "$bin/rc" -c "cd /root$tmp && 6c notes.c && 6l -o notes notes.6 &&
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && 6c notes.c && 6l -o notes notes.6 &&
 		./notes alarm; ./notes fault; echo \$status") || exit 1
 	exp="note: alarm
 sleep interrupted: interrupted
@@ -204,13 +204,13 @@ note: sys: trap: fault write addr=0x8 pc=0x"
 threads)
 	# libthread: RFMEM procs share memory; a fork without RFMEM does not.
 	cp "$(dirname "$0")/p9/threads.c" "$tmp/threads.c" || exit 1
-	out=$(run "$bin/rc" -c "cd /root$tmp && 6c threads.c && 6l -o threads threads.6 && ./threads") || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && 6c threads.c && 6l -o threads threads.6 && ./threads") || exit 1
 	[ "$(echo $out)" = "counter 4000 pids differ 1 child 1 [] private 1" ] || { echo "$out"; exit 1; }
 	;;
 draw)
 	# devdraw on SDL's dummy screen: draw, read back, and mouse input.
 	cp "$(dirname "$0")/p9/draw.c" "$tmp/draw.c" || exit 1
-	out=$(run "$bin/rc" -c "cd /root$tmp && 6c draw.c && 6l -o draw draw.6 &&
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && 6c draw.c && 6l -o draw draw.6 &&
 		bind -a '#i' /dev && bind -a '#m' /dev && ./draw &&
 		<>/dev/mouse {echo -n 'A 30 40 1' >/dev/mousein; read -c 37}") || exit 1
 	case $(echo $out) in "x8r8g8b8 1024 768 ff0000 m 30 40 1") ;; *) echo "$out"; exit 1 ;; esac

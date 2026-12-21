@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-/* drawterm kern/devroot.c, with the mount points of 9front's devroot. */
+/* drawterm kern/devroot.c, with the mount points of 9front's devroot and /mnt/term. */
 #include	"u.h"
 #include	"lib.h"
 #include	"dat.h"
@@ -12,10 +12,11 @@ enum
 	Qboot = 0x1000,
 	Qmnt = 0x2000,
 	Qfactotum,
+	Qterm,
 
 	Nrootfiles = 32,
 	Nbootfiles = 32,
-	Nmntfiles = 2,
+	Nmntfiles = 3,
 };
 
 typedef struct Dirlist Dirlist;
@@ -60,13 +61,14 @@ static uchar *mntdata[Nmntfiles];
 static Dirtab mntdir[Nmntfiles] = {
 	"mnt",	{Qmnt, 0, QTDIR},	0,		DMDIR|0555,
 	"factotum",	{Qfactotum, 0, QTDIR},	0,	DMDIR|0555,
+	"term",	{Qterm, 0, QTDIR},	0,	DMDIR|0555,
 };
 static Dirlist mntlist =
 {
 	Qmnt,
 	mntdir,
 	mntdata,
-	2,
+	3,
 	Nmntfiles
 };
 

@@ -37,9 +37,11 @@ done
 "$emu" -s "$tmp/sock" "$tmp/boot/amd64/bin/rc" -c "
 	mntgen -s slashn /n
 	9660srv
-	mount /srv/9660 /n/dist /root$iso || exit mount
-	bind -c /root$root /n/newfs || exit bind
+	mount /srv/9660 /n/dist /mnt/term$iso || exit mount
+	bind -c /mnt/term$root /n/newfs || exit bind
 	disk/mkfs -z 16372 -s /n/dist -d /n/newfs /sys/lib/sysconfig/proto/allproto
 	cp /n/newfs/adm/timezone/$tz /n/newfs/adm/timezone/local
-"
+"""
+# newns reads this: the host's files in /mnt/term, as drawterm has them.
+printf '%s\n' "bind '#U' /mnt/term" >> "$root/lib/namespace.local"
 echo "installed 9front in $root"

@@ -67,7 +67,8 @@ for each socket.
 
 `root` is a host directory with a 9front tree (default `$P9EMU_ROOT`,
 `$XDG_DATA_HOME/p9emu/root`, or `~/.local/share/p9emu/root`); the server
-binds it on `/`, and the host root on `/root`. `lib/bin`, with
+binds it on `/` and `/root`, as 9front does, and the host root on
+`/mnt/term`, as drawterm does. `lib/bin`, with
 `p9emuboot`, goes after `/bin` (default the installed `share/p9emu`, or
 the source tree's `rc` for a server in the build tree). The socket is
 `$P9EMU_SOCK`, `$XDG_RUNTIME_DIR/p9emu.sock`, or

@@ -158,7 +158,11 @@ bootns(char *root, char *lib)
 	if(sysbind(r, "/bin", MAFTER) < 0)
 		print("p9emu-server: no %s/bin: %s\n", lib, up->syserrstr);
 	free(r);
-	mustbind("#U", "/root", MREPL);
+	/* As 9front: /root is the root tree. The host's files are in /mnt/term. */
+	r = smprint("#U%s", root);
+	mustbind(r, "/root", MREPL);
+	free(r);
+	mustbind("#U", "/mnt/term", MREPL);
 	/* As 9front's /lib/namespace: /tmp is the user's own. */
 	r = smprint("#U%s/usr/%s", root, eve);
 	mkdirq(r);
