@@ -73,6 +73,11 @@ eqlock-note)
 	out=$(run "$bin/rc" -c '{sleep 3} | {{cat <[0=3] & c1=$apid; sleep 0.3; cat <[0=3] & c2=$apid; sleep 0.3; echo kill >/proc/$c2/note; sleep 0.3; ps | grep -c cat; echo kill >/proc/$c1/note} <[3=0]}') || exit 1
 	[ "$out" = 1 ] || { echo "$out"; exit 1; }
 	;;
+root-mtpt)
+	# An empty mount point of #/ reads as an empty directory.
+	out=$(run "$bin/rc" -c 'ls /net.alt; echo status $status') || exit 1
+	[ "$out" = "status " ] || { echo "$out"; exit 1; }
+	;;
 bind-exec)
 	# The forked child inherits the namespace and runs the bound file.
 	out=$(run "$bin/rc" -c 'bind /bin/echo /bin/date; date mounted') || exit 1

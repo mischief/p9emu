@@ -253,7 +253,7 @@ rootread(Chan *c, void *buf, long n, vlong off)
 	else if(t&Qmnt)
 		l = &mntlist;
 	else
-		l = &bootlist;
+		l = &rootlist;
 	t &= 0xFFF;
 	t--;
 
