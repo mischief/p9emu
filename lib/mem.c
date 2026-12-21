@@ -70,8 +70,9 @@ map_memfd(struct p9emu_proc *p, int fd)
 	const int up = p->mem_fd >= 0 ? MAP_FIXED : MAP_FIXED_NOREPLACE;
 	if (mmap((void *)p->data, used, PROT_READ | PROT_WRITE,
 	         MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED ||
-	    (all > used && mmap((void *)brk, all - used, PROT_READ | PROT_WRITE,
-	                        MAP_SHARED | up, fd, (off_t)used) == MAP_FAILED)) {
+	    (all > used &&
+	     mmap((void *)brk, all - used, PROT_READ | PROT_WRITE,
+	          MAP_SHARED | up, fd, (off_t)used) == MAP_FAILED)) {
 		const int e = -errno;
 		(void)munmap((void *)sb, P9_PGSIZE);
 		return e;
@@ -179,8 +180,9 @@ p9emu_semacquire(struct p9emu_proc *p, int32_t *addr, int block, int64_t ms)
 		if (ms >= 0) {
 			struct timespec now;
 			(void)clock_gettime(CLOCK_MONOTONIC, &now);
-			const int64_t left = (end.tv_sec - now.tv_sec) * 1000 +
-			                     (end.tv_nsec - now.tv_nsec) / 1000000;
+			const int64_t left =
+			    (end.tv_sec - now.tv_sec) * 1000 +
+			    (end.tv_nsec - now.tv_nsec) / 1000000;
 			if (left <= 0)
 				return 0;
 			if (left < wait)
@@ -202,8 +204,7 @@ int64_t
 p9emu_semrelease(struct p9emu_proc *p, int32_t *addr, int32_t count)
 {
 	(void)p;
-	const int32_t v =
-	    __atomic_add_fetch(addr, count, __ATOMIC_SEQ_CST);
+	const int32_t v = __atomic_add_fetch(addr, count, __ATOMIC_SEQ_CST);
 	(void)futex(addr, FUTEX_WAKE, count < 1 ? 1 : count, NULL);
 	return v;
 }
