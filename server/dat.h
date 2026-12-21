@@ -67,12 +67,13 @@ struct Rendez
 	Proc	*p;
 };
 
-struct RWlock	/* changed from kernel */
+struct RWlock
 {
-	int	readers;
-	Lock	lk;
-	QLock	x;
-	QLock	k;
+	Lock	use;
+	Proc	*head;		/* list of waiting processes */
+	Proc	*tail;
+	int	readers;	/* number of readers */
+	int	writer;		/* number of writers */
 };
 
 struct Talarm
@@ -355,6 +356,9 @@ enum
 	Running,
 	Rendezvous,
 	Wakeme,
+	Queueing,
+	QueueingR,
+	QueueingW,
 };
 
 struct Proc
@@ -392,6 +396,7 @@ struct Proc
 	Chan	*dot;
 
 	Proc	*qnext;
+	QLock	*eql;		/* interruptible eqlock */
 
 	void	(*fn)(void*);
 	void	*arg;

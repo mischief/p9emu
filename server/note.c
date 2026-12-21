@@ -25,6 +25,9 @@ procinterrupt(Proc *p)
 	Rendez *r;
 	Proc **l;
 
+	if(p->state == Queueing && eqlockinterrupt(p))
+		return;
+
 	/* A rendezvous: take p off the tag list, as 9front's postnote does. */
 	lock(&p->rgrp->ref.lk);
 	if(p->state == Rendezvous){

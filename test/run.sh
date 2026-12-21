@@ -68,6 +68,11 @@ env-large)
 	out=$(run "$bin/rc" -c "x=\`{seq 20000}; rc -c 'echo \$#x'") || exit 1
 	[ "$out" = 20000 ]
 	;;
+eqlock-note)
+	# A reader queued behind another reader of a pipe dies on a kill note.
+	out=$(run "$bin/rc" -c '{sleep 3} | {{cat <[0=3] & c1=$apid; sleep 0.3; cat <[0=3] & c2=$apid; sleep 0.3; echo kill >/proc/$c2/note; sleep 0.3; ps | grep -c cat; echo kill >/proc/$c1/note} <[3=0]}') || exit 1
+	[ "$out" = 1 ] || { echo "$out"; exit 1; }
+	;;
 bind-exec)
 	# The forked child inherits the namespace and runs the bound file.
 	out=$(run "$bin/rc" -c 'bind /bin/echo /bin/date; date mounted') || exit 1

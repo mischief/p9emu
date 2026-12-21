@@ -9,6 +9,8 @@ int		canlock(Lock*);
 int		canputc(void*);
 int		canqlock(QLock*);
 int		canrlock(RWlock*);
+void		eqlock(QLock*);
+int		eqlockinterrupt(Proc*);
 void		chandevinit(void);
 void		chandevreset(void);
 void		chandevshutdown(void);

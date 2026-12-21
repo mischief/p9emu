@@ -5,17 +5,6 @@
 #include	"fns.h"
 #include	"error.h"
 
-/* A queued waiter cannot be interrupted: drawterm's Proc has no eql. */
-static void
-eqlock(QLock *q)
-{
-	if(up != nil && up->notepending){
-		up->notepending = 0;
-		error(Eintr);
-	}
-	qlock(q);
-}
-
 #define QDEBUG	if(0)
 
 /*
