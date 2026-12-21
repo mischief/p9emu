@@ -275,6 +275,8 @@ newbootchild(Conn *c)
 	return p;
 }
 
+static int nconn;	/* connections that have not ended */
+
 static void*
 connproc(void *v)
 {
@@ -329,7 +331,15 @@ out:
 	free(c->in);
 	free(c->out);
 	free(c);
+	__atomic_sub_fetch(&nconn, 1, __ATOMIC_SEQ_CST);
 	return nil;
+}
+
+/* The connections that have not ended, for the idle exit. */
+int
+connections(void)
+{
+	return __atomic_load_n(&nconn, __ATOMIC_SEQ_CST);
 }
 
 Conn*
@@ -337,6 +347,7 @@ newconn(int fd)
 {
 	Conn *c;
 
+	__atomic_add_fetch(&nconn, 1, __ATOMIC_SEQ_CST);
 	c = mallocz(sizeof *c, 1);
 	c->fd = fd;
 	c->notefd = -1;

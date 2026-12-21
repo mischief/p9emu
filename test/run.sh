@@ -93,6 +93,16 @@ bin-name)
 	run nosuchprogram 2>/dev/null && exit 1
 	run /bin/echo ok2 | grep -q ok2
 	;;
+autostart)
+	# Without a server, p9emu starts one; -k stops it.
+	export P9EMU_SOCK="$tmp/auto.sock" P9EMU_ROOT="$root"
+	out=$("$emu" rc -c 'echo ok') || exit 1
+	[ "$out" = ok ] || exit 1
+	"$emu" -k || exit 1
+	sleep 0.5
+	"$emu" -k 2>/dev/null && exit 1
+	exit 0
+	;;
 root-mtpt)
 	# An empty mount point of #/ reads as an empty directory.
 	out=$(run "$bin/rc" -c 'ls /net.alt; echo status $status') || exit 1

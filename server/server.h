@@ -55,6 +55,7 @@ extern Proc *bootproc;
 void serve(int lfd);
 void startconn(Conn *c);
 Conn *newconn(int fd);
+int connections(void);
 int syserr(void);
 
 /* note.c */

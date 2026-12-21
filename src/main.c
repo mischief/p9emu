@@ -9,10 +9,13 @@
 #include <string.h>
 
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "include/fileio.h"
 #include "lib/p9emu.h"
+#include "lib/sock.h"
 #include "lib/wire.h"
 #include "banned.h"
 
@@ -25,7 +28,8 @@ usage(void)
 	p9emu_dprintf(
 	    STDERR_FILENO,
 	    "usage: p9emu [-t] [-s socket] program [arg ...]\n"
-	    "       p9emu [-t] [-s socket] -b terminal|cpu [arg ...]\n");
+	    "       p9emu [-t] [-s socket] -b terminal|cpu [arg ...]\n"
+	    "       p9emu [-s socket] -k\n");
 	exit(2);
 }
 
@@ -58,22 +62,17 @@ load_fd(int fd, const char *path, struct p9emu_layout *ret)
 	(void)close(fd);
 }
 
-/* The server socket: -s, then $P9EMU_SOCK, then $XDG_RUNTIME_DIR/p9emu.sock. */
+/* The server socket: -s, or p9emu_sock_default. */
 static char *
 sock_path(const char *arg)
 {
-	const char *env = getenv("P9EMU_SOCK");
-	const char *run = getenv("XDG_RUNTIME_DIR");
-	char buf[256];
+	char buf[108];
 
 	if (arg != NULL)
 		return strdup(arg);
-	if (env != NULL && env[0] != '\0')
-		return strdup(env);
-	if (run == NULL || run[0] == '\0')
-		errx(1, "no server socket: use -s, or set P9EMU_SOCK or "
-		        "XDG_RUNTIME_DIR");
-	(void)snprintf(buf, sizeof(buf), "%s/p9emu.sock", run);
+	const int r = p9emu_sock_default(buf, sizeof(buf));
+	if (r < 0)
+		fail(r, "server socket");
 	return strdup(buf);
 }
 
@@ -96,6 +95,76 @@ detach_stdio(struct p9emu_proc *p)
 	(void)close(null);
 }
 
+/* p9emu-server: $P9EMU_SERVER, or next to this binary, or in the build tree. */
+static char *
+server_path(void)
+{
+	static char buf[4096];
+	const char *env = getenv("P9EMU_SERVER");
+	const char *rel[] = {"p9emu-server", "../server/p9emu-server"};
+
+	if (env != NULL && env[0] != '\0')
+		return (char *)env;
+	const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 64);
+	if (n <= 0)
+		return "p9emu-server";
+	buf[n] = '\0';
+	char *slash = strrchr(buf, '/');
+	for (size_t i = 0; slash != NULL && i < sizeof(rel) / sizeof(rel[0]);
+	     i++) {
+		(void)snprintf(slash + 1,
+		               sizeof(buf) - 64 - (size_t)(slash - buf), "%s",
+		               rel[i]);
+		if (access(buf, X_OK) == 0)
+			return buf;
+	}
+	return "p9emu-server";
+}
+
+/*
+ * Start a server that exits when its last client is gone, as wine starts
+ * wineserver. Its log is the socket path with .log.
+ */
+static void
+start_server(const char *sock)
+{
+	char log[128];
+
+	(void)snprintf(log, sizeof(log), "%s.log", sock);
+	const pid_t pid = fork();
+	if (pid < 0)
+		err(1, "fork");
+	if (pid > 0)
+		return;
+	(void)setsid();
+	const int in = open("/dev/null", O_RDONLY);
+	const int out = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (in >= 0)
+		(void)dup2(in, STDIN_FILENO);
+	if (out >= 0) {
+		(void)dup2(out, STDOUT_FILENO);
+		(void)dup2(out, STDERR_FILENO);
+	}
+	char *srv = server_path();
+	execlp(srv, srv, "-e", "-s", sock, (char *)NULL);
+	_exit(127);
+}
+
+/* Stop the server on sock, as wineserver -k does. */
+static _Noreturn void
+kill_server(const char *sock)
+{
+	const int pid = p9emu_sock_owner(sock);
+
+	if (pid == -ESRCH)
+		errx(1, "no server on %s", sock);
+	if (pid < 0)
+		fail(pid, sock);
+	if (kill(pid, SIGTERM) < 0)
+		err(1, "kill %d", pid);
+	exit(0);
+}
+
 static void
 connect_proc(struct p9emu_proc *p, const char *sock)
 {
@@ -106,6 +175,20 @@ connect_proc(struct p9emu_proc *p, const char *sock)
 	p->note_fd = -1;
 	p->mem_fd = -1;
 	int r = p9emu_remote_connect(p, sock);
+	if (r == -ENOENT || r == -ECONNREFUSED) {
+		/* No server: start one. It boots its namespace, then listens.
+		 */
+		start_server(sock);
+		for (int i = 0; i < 500; i++) {
+			const struct timespec ts = {0, 20 * 1000 * 1000};
+			(void)nanosleep(&ts, NULL);
+			free(p->msg);
+			p->msg = NULL;
+			r = p9emu_remote_connect(p, sock);
+			if (r != -ENOENT && r != -ECONNREFUSED)
+				break;
+		}
+	}
 	if (r < 0)
 		fail(r, sock);
 	r = p9emu_note_register(p);
@@ -183,13 +266,17 @@ main(int argc, char *argv[])
 	bool trace = false;
 	const char *sock_arg = NULL;
 	const char *service = NULL;
+	bool killsrv = false;
 	int ch;
 	int r;
 
-	while ((ch = getopt(argc, argv, "+b:s:t")) != -1) {
+	while ((ch = getopt(argc, argv, "+b:ks:t")) != -1) {
 		switch (ch) {
 		case 'b':
 			service = optarg;
+			break;
+		case 'k':
+			killsrv = true;
 			break;
 		case 's':
 			sock_arg = optarg;
@@ -203,6 +290,11 @@ main(int argc, char *argv[])
 	}
 	argc -= optind;
 	argv += optind;
+	if (killsrv) {
+		if (argc != 0 || service != NULL)
+			usage();
+		kill_server(sock_path(sock_arg));
+	}
 	if (service != NULL) {
 		if (strcmp(service, "terminal") != 0 &&
 		    strcmp(service, "cpu") != 0)

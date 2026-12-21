@@ -14,7 +14,7 @@ char *argv0;
 static void
 usage(void)
 {
-	fprint(2, "usage: p9emu-server [-A] [-l lib] [-r root] [-s socket]\n");
+	fprint(2, "usage: p9emu-server [-Ae] [-l lib] [-r root] [-s socket]\n");
 	exit(2);
 }
 
@@ -196,19 +196,70 @@ setupsig(void)
 	signal(SIGPIPE, SIG_IGN);
 }
 
+/* The installed share/p9emu, or the source tree's rc for a build-tree server. */
+static char*
+deflib(void)
+{
+	char *p;
+
+	p = smprint("%s/bin/p9emuboot", P9EMU_LIB);
+	if(access(p, F_OK) < 0 && access(P9EMU_SRCLIB "/bin/p9emuboot", F_OK) == 0){
+		free(p);
+		return P9EMU_SRCLIB;
+	}
+	free(p);
+	return P9EMU_LIB;
+}
+
+static char *idlesock;
+
+/* With -e: exit when no client has been connected for two seconds. */
+static void*
+idleproc(void *v)
+{
+	int quiet;
+
+	USED(v);
+	quiet = 0;
+	for(;;){
+		usleep(500*1000);
+		quiet = connections() == 0 ? quiet+1 : 0;
+		if(quiet >= 4){
+			unlink(idlesock);
+			_exit(0);
+		}
+	}
+	return nil;
+}
+
+static void
+idlestart(char *sock)
+{
+	pthread_t t;
+
+	idlesock = strdup(sock);
+	if(pthread_create(&t, nil, idleproc, nil) != 0)
+		sysfatal("idle thread");
+	pthread_detach(t);
+}
+
 int
 main(int argc, char **argv)
 {
-	char *lib, *root, *sock, *xdg;
-	int ch, lfd;
+	char *lib, *root, *sock, *xdg, buf[108];
+	int ch, lfd, idle;
 
-	lib = P9EMU_LIB;
+	lib = nil;
 	root = nil;
 	sock = nil;
-	while((ch = getopt(argc, argv, "Al:r:s:")) != -1){
+	idle = 0;
+	while((ch = getopt(argc, argv, "Ael:r:s:")) != -1){
 		switch(ch){
 		case 'A':
 			netany = 1;
+			break;
+		case 'e':
+			idle = 1;
 			break;
 		case 'l':
 			lib = optarg;
@@ -225,16 +276,15 @@ main(int argc, char **argv)
 	}
 	if(optind != argc)
 		usage();
-	/* The client's default: $P9EMU_SOCK, then $XDG_RUNTIME_DIR/p9emu.sock. */
-	if(sock == nil && (sock = getenv("P9EMU_SOCK")) != nil && sock[0] == 0)
-		sock = nil;
 	if(sock == nil){
-		if((xdg = getenv("XDG_RUNTIME_DIR")) == nil || xdg[0] == 0){
-			fprint(2, "p9emu-server: no socket: use -s, or set P9EMU_SOCK or XDG_RUNTIME_DIR\n");
-			exit(1);
-		}
-		sock = smprint("%s/p9emu.sock", xdg);
+		if((ch = p9emu_sock_default(buf, sizeof buf)) < 0)
+			sysfatal("server socket: %s", strerror(-ch));
+		sock = buf;
 	}
+	if(lib == nil)
+		lib = deflib();
+	if(root == nil && (xdg = getenv("P9EMU_ROOT")) != nil && xdg[0] != 0)
+		root = xdg;
 	if(root == nil && (xdg = getenv("XDG_DATA_HOME")) != nil && xdg[0] == '/')
 		root = smprint("%s/p9emu/root", xdg);
 	if(root == nil)
@@ -254,9 +304,13 @@ main(int argc, char **argv)
 	setupsig();
 	bootns(root, lib);
 	postboot(root);
+	if(p9emu_sock_lock(sock) <= 0)
+		sysfatal("a server runs on %s", sock);
 	lfd = p9emu_sock_listen(sock);
 	if(lfd < 0)
 		sysfatal("listen %s: %s", sock, strerror(-lfd));
+	if(idle)
+		idlestart(sock);
 	serve(lfd);
 	return 0;
 }

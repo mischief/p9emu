@@ -54,17 +54,25 @@ and `semrelease` use Linux futexes.
 This is a prototype.
 
 ```sh
-p9emu-server [-A] [-l lib] [-r root] [-s socket] &
 p9emu [-t] [-s socket] program [arg ...]
 p9emu [-t] [-s socket] -b terminal|cpu [arg ...]
+p9emu [-s socket] -k
+p9emu-server [-Ae] [-l lib] [-r root] [-s socket]
 ```
 
-`root` is a host directory with a 9front tree (default
+If no server listens, `p9emu` starts one with `-e`, which makes the
+server exit two seconds after its last client is gone. Its log is the
+socket path with `.log`. `p9emu -k` stops the server. One server runs
+for each socket.
+
+`root` is a host directory with a 9front tree (default `$P9EMU_ROOT`,
 `$XDG_DATA_HOME/p9emu/root`, or `~/.local/share/p9emu/root`); the server
 binds it on `/`, and the host root on `/root`. `lib/bin`, with
-`p9emuboot`, goes after `/bin` (default `lib` is the installed
-`share/p9emu`; in the source tree, use `rc`). The socket is
-`$P9EMU_SOCK`, or `$XDG_RUNTIME_DIR/p9emu.sock`.
+`p9emuboot`, goes after `/bin` (default the installed `share/p9emu`, or
+the source tree's `rc` for a server in the build tree). The socket is
+`$P9EMU_SOCK`, `$XDG_RUNTIME_DIR/p9emu.sock`, or
+`/tmp/p9emu-UID/p9emu.sock`. `$P9EMU_SERVER` names the server binary;
+by default it is next to `p9emu`, or in the build tree.
 
 `program` is a path in the server's namespace: a name without a slash
 is in `/bin`, as `p9emu rc`. A host path works too. `-t` writes each

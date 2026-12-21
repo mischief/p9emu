@@ -93,6 +93,8 @@ noteproc(void *v)
 		unlock(&c->notelk);
 	}
 	/* The client is gone: stop the request that waits for it. */
+	if(n != 0 && errno != ECONNRESET)
+		return nil;
 	lock(&c->notelk);
 	c->clientgone = 1;
 	if(c->insyscall && !c->notestopping)
@@ -113,14 +115,18 @@ notestart(Conn *c, int fd)
 		kstrcpy(up->syserrstr, Ebadarg, ERRMAX);
 		return -1;
 	}
+	/* Set notefd first: the note thread reads it as soon as it starts. */
+	lock(&c->notelk);
+	c->notefd = fd;
+	unlock(&c->notelk);
 	if(pthread_create(&c->notethr, nil, noteproc, c) != 0){
+		c->notefd = -1;
 		close(fd);
 		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
 		return -1;
 	}
 	c->hasnotethr = 1;
 	lock(&c->notelk);
-	c->notefd = fd;
 	for(i = 0; i < c->nearly; i++){
 		send(fd, c->early[i], strlen(c->early[i]), MSG_DONTWAIT|MSG_NOSIGNAL);
 		free(c->early[i]);

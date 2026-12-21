@@ -4,8 +4,13 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <stdio.h>
+#include <stdlib.h>
+
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -24,6 +29,87 @@ sock_addr(const char *path, struct sockaddr_un *sa)
 	    sizeof(sa->sun_path))
 		return -ENAMETOOLONG;
 	return 0;
+}
+
+/*
+ * The server socket: $P9EMU_SOCK, $XDG_RUNTIME_DIR/p9emu.sock, or
+ * /tmp/p9emu-UID/p9emu.sock in a directory only the user can use.
+ */
+int
+p9emu_sock_default(char *buf, size_t n)
+{
+	const char *env = getenv("P9EMU_SOCK");
+	const char *run = getenv("XDG_RUNTIME_DIR");
+	struct stat st;
+	int r;
+
+	if (env != NULL && env[0] != '\0')
+		r = snprintf(buf, n, "%s", env);
+	else if (run != NULL && run[0] == '/')
+		r = snprintf(buf, n, "%s/p9emu.sock", run);
+	else {
+		r = snprintf(buf, n, "/tmp/p9emu-%u", getuid());
+		if (r < 0 || (size_t)r >= n)
+			return -ENAMETOOLONG;
+		if (mkdir(buf, 0700) < 0 && errno != EEXIST)
+			return -errno;
+		if (lstat(buf, &st) < 0)
+			return -errno;
+		if (!S_ISDIR(st.st_mode) || st.st_uid != getuid() ||
+		    (st.st_mode & 077) != 0)
+			return -EPERM;
+		r = snprintf(buf, n, "/tmp/p9emu-%u/p9emu.sock", getuid());
+	}
+	if (r < 0 || (size_t)r >= n)
+		return -ENAMETOOLONG;
+	return 0;
+}
+
+static int
+lock_open(const char *path)
+{
+	char p[128];
+
+	if ((size_t)snprintf(p, sizeof(p), "%s.lock", path) >= sizeof(p))
+		return -ENAMETOOLONG;
+	const int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	return fd < 0 ? -errno : fd;
+}
+
+/*
+ * One server for each socket: it holds a lock on path.lock while it runs.
+ * Returns 1 when the caller holds the lock, 0 when another process does.
+ */
+int
+p9emu_sock_lock(const char *path)
+{
+	struct flock fl = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+
+	const int fd = lock_open(path);
+	if (fd < 0)
+		return fd;
+	if (fcntl(fd, F_SETLK, &fl) == 0)
+		return 1;
+	const int e = errno;
+	(void)close(fd);
+	return e == EAGAIN || e == EACCES ? 0 : -e;
+}
+
+/* The pid of the server on path, or -ESRCH if none runs. */
+int
+p9emu_sock_owner(const char *path)
+{
+	struct flock fl = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+
+	const int fd = lock_open(path);
+	if (fd < 0)
+		return fd;
+	const int r = fcntl(fd, F_GETLK, &fl);
+	const int e = errno;
+	(void)close(fd);
+	if (r < 0)
+		return -e;
+	return fl.l_type == F_UNLCK ? -ESRCH : fl.l_pid;
 }
 
 int
