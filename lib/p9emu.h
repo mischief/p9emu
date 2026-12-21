@@ -108,7 +108,8 @@ _Noreturn void p9emu_lost(struct p9emu_proc *p);
 int64_t p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr,
                              const uint64_t *a, const void *d1, size_t n1,
                              const void *d2, size_t n2, void *out,
-                             size_t outmax, size_t *ret_outlen, int *ret_fd);
+                             size_t outmax, size_t *ret_outlen, int *ret_fds,
+                             unsigned nfds);
 int64_t p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
                           const void *d1, size_t n1, const void *d2, size_t n2,
                           void *out, size_t outmax, size_t *ret_outlen);
@@ -126,6 +127,7 @@ void p9emu_note_deliver(struct p9emu_proc *p, void *uc);
 int64_t p9emu_noted(struct p9emu_proc *p, void *uc, int32_t arg);
 int64_t p9emu_alarm(struct p9emu_proc *p, uint32_t ms);
 int p9emu_note_register(struct p9emu_proc *p);
+int p9emu_note_use(struct p9emu_proc *p, int fd);
 _Noreturn void p9emu_exits(struct p9emu_proc *p, const char *msg);
 void p9emu_note_block(void);
 

@@ -201,7 +201,7 @@ p9emu_sock_recv_fds(int fd, void *buf, size_t n, int *fds, unsigned nfds)
 }
 
 ssize_t
-p9emu_sock_recv_fd(int fd, void *buf, size_t n, int *ret_fd)
+p9emu_sock_recv_fdv(int fd, void *buf, size_t n, int *fds, unsigned maxfds)
 {
 	union {
 		char buf[CMSG_SPACE(MAXFDS * sizeof(int))];
@@ -210,8 +210,9 @@ p9emu_sock_recv_fd(int fd, void *buf, size_t n, int *ret_fd)
 	struct iovec iov = {.iov_base = buf, .iov_len = n};
 	struct msghdr mh;
 
-	ASSERT_RETURN(ret_fd != NULL, -EINVAL);
-	*ret_fd = -1;
+	ASSERT_RETURN(fds != NULL && maxfds > 0 && maxfds <= MAXFDS, -EINVAL);
+	for (unsigned i = 0; i < maxfds; i++)
+		fds[i] = -1;
 	memset(&mh, 0, sizeof(mh));
 	mh.msg_iov = &iov;
 	mh.msg_iovlen = 1;
@@ -228,13 +229,19 @@ p9emu_sock_recv_fd(int fd, void *buf, size_t n, int *ret_fd)
 		return (mh.msg_flags & MSG_TRUNC) ? -EMSGSIZE : r;
 	if (cm->cmsg_level != SOL_SOCKET || cm->cmsg_type != SCM_RIGHTS)
 		return -EBADMSG;
-	if (cm->cmsg_len != CMSG_LEN(sizeof(int)) ||
-	    (mh.msg_flags & (MSG_CTRUNC | MSG_TRUNC))) {
+	const size_t k = (cm->cmsg_len - CMSG_LEN(0)) / sizeof(int);
+	if (k > maxfds || (mh.msg_flags & (MSG_CTRUNC | MSG_TRUNC))) {
 		close_fds(cm);
 		return -EBADMSG;
 	}
-	memcpy(ret_fd, CMSG_DATA(cm), sizeof(int));
+	memcpy(fds, CMSG_DATA(cm), k * sizeof(int));
 	return r;
+}
+
+ssize_t
+p9emu_sock_recv_fd(int fd, void *buf, size_t n, int *ret_fd)
+{
+	return p9emu_sock_recv_fdv(fd, buf, n, ret_fd, 1);
 }
 
 int

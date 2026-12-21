@@ -50,10 +50,14 @@ struct p9emu_wire_intr {
 	uint32_t seq;
 };
 
+/* In a reply: the server sent notes since the last reply. */
+#define P9EMU_WIRE_RNOTE 1u
+
 /* A reply: then len bytes of data. err is set when ret is -1. */
 struct p9emu_wire_rep {
 	int64_t ret;
 	uint32_t len;
+	uint32_t flags;
 	char err[P9EMU_WIRE_ERRMAX];
 };
 

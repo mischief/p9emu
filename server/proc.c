@@ -59,15 +59,16 @@ setgroups(Conn *nc, Proc *p, ulong flag)
 }
 
 /*
- * Make the child process and a connection for it. The parent's client
- * gets the other end in *ret_fd, and forks a Linux process to use it.
+ * Make the child process, a connection and a note socket for it. The
+ * parent's client gets the other ends in ret_fd[0] and ret_fd[1], and
+ * forks a Linux process to use them.
  */
 vlong
 forkproc(Conn *c, ulong flag, int *ret_fd)
 {
 	Conn *nc;
 	Proc *p;
-	int sv[2];
+	int sv[2], nv[2];
 
 	if((flag & (P9_RFFDG|P9_RFCFDG)) == (P9_RFFDG|P9_RFCFDG)
 	|| (flag & (P9_RFNAMEG|P9_RFCNAMEG)) == (P9_RFNAMEG|P9_RFCNAMEG)
@@ -79,15 +80,27 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
 		return -1;
 	}
+	if(p9emu_sock_pair(nv) < 0){
+		close(sv[0]);
+		close(sv[1]);
+		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
+		return -1;
+	}
 	p = newproc();
 	nc = newconn(sv[0]);
 	if(waserror()){
 		close(sv[0]);
 		close(sv[1]);
+		close(nv[0]);
+		close(nv[1]);
 		return syserr();
 	}
 	setgroups(nc, p, flag);
 	poperror();
+	if(notestart(nc, nv[0]) < 0){
+		close(nv[1]);
+		nv[1] = -1;
+	}
 
 	nc->proc = p;
 	p->arg = nc;
@@ -107,7 +120,8 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 	unlock(&waitlk);
 	procadd(nc);
 	startconn(nc);
-	*ret_fd = sv[1];
+	ret_fd[0] = sv[1];
+	ret_fd[1] = nv[1];
 	return p->pid;
 }
 

@@ -84,7 +84,7 @@ p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 {
 	int fd = -1;
 	const int64_t r = p9emu_remote_call_fd(p, nr, a, d1, n1, d2, n2, out,
-	                                       outmax, ret_outlen, &fd);
+	                                       outmax, ret_outlen, &fd, 1);
 
 	if (fd >= 0)
 		(void)close(fd);
@@ -94,13 +94,14 @@ p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 /*
  * Send syscall nr with arguments a and the data d1 then d2. Copy at most
  * outmax bytes of the reply data to out, and its length to *ret_outlen.
- * An fd in the reply goes to *ret_fd, else -1. Returns the syscall
- * result. On -1, p->err holds the error.
+ * The fds in the reply go to ret_fds, at most nfds; the rest are -1. Returns
+ * the syscall result. On -1, p->err holds the error.
  */
 int64_t
 p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
                      const void *d1, size_t n1, const void *d2, size_t n2,
-                     void *out, size_t outmax, size_t *ret_outlen, int *ret_fd)
+                     void *out, size_t outmax, size_t *ret_outlen, int *ret_fds,
+                     unsigned nfds)
 {
 	struct p9emu_wire_req *q = (struct p9emu_wire_req *)p->msg;
 	uint8_t *data = p->msg + sizeof(*q);
@@ -129,16 +130,17 @@ p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 	int r = p9emu_sock_send(p->srv_fd, p->msg, sizeof(*q) + n1 + n2);
 	ssize_t n = 0;
 	if (r == 0)
-		n = p9emu_sock_recv_fd(p->srv_fd, p->msg, P9EMU_WIRE_MSGMAX,
-		                       ret_fd);
+		n = p9emu_sock_recv_fdv(p->srv_fd, p->msg, P9EMU_WIRE_MSGMAX,
+		                        ret_fds, nfds);
 	__atomic_signal_fence(__ATOMIC_SEQ_CST);
 	p->in_call = 0;
-	if (p->note_fd >= 0)
-		p9emu_note_drain(p);
 	const struct p9emu_wire_rep *rp = (const struct p9emu_wire_rep *)p->msg;
 	if (r < 0 || n < (ssize_t)sizeof(*rp) ||
 	    rp->len != (size_t)n - sizeof(*rp))
 		p9emu_lost(p);
+	/* A note that comes after the reply raises SIGIO. */
+	if (p->note_fd >= 0 && (rp->flags & P9EMU_WIRE_RNOTE))
+		p9emu_note_drain(p);
 	if (rp->ret < 0) {
 		memcpy(p->err, rp->err, sizeof(p->err));
 		p->err[sizeof(p->err) - 1] = '\0';

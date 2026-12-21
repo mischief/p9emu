@@ -317,6 +317,17 @@ sys_pipe(struct p9emu_proc *p, const uint64_t *a)
 	return r;
 }
 
+/* Close the fds from an rfork reply, and the memory copy. */
+static void
+close_fds(const int *cfd, int copy)
+{
+	for (int i = 0; i < 2; i++)
+		if (cfd[i] >= 0)
+			(void)close(cfd[i]);
+	if (copy >= 0)
+		(void)close(copy);
+}
+
 /* Write the Plan 9 pid where getpid(2) reads it. */
 static void
 set_tos_pid(uint32_t pid)
@@ -326,15 +337,15 @@ set_tos_pid(uint32_t pid)
 }
 
 /*
- * With RFPROC, the server makes the child process and sends its connection.
- * The Linux fork gives the child a copy of all memory, as Plan 9 does
- * without RFMEM.
+ * With RFPROC, the server makes the child process and sends its connection
+ * and note socket. The Linux fork gives the child a copy of all memory, as
+ * Plan 9 does without RFMEM.
  */
 static int64_t
 sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 {
 	const uint64_t w[P9EMU_WIRE_NARG] = {wire_int(a[0])};
-	int cfd = -1;
+	int cfd[2] = {-1, -1};
 
 	const int32_t flag = arg_int(a[0]);
 
@@ -347,24 +358,21 @@ sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 	if ((flag & P9_RFMEM) == 0 && p->mem_fd >= 0 && copy < 0)
 		return fail_str(p, "no memory for rfork");
 	const int64_t r = p9emu_remote_call_fd(p, P9_SYS_RFORK, w, NULL, 0,
-	                                       NULL, 0, NULL, 0, NULL, &cfd);
-	if (r < 0 || cfd < 0) {
-		if (copy >= 0)
-			(void)close(copy);
+	                                       NULL, 0, NULL, 0, NULL, cfd, 2);
+	if (r < 0 || cfd[0] < 0) {
+		close_fds(cfd, copy);
 		return r < 0 ? r
 		             : fail_str(p,
 		                        "p9emu: rfork reply has no connection");
 	}
 	const pid_t k = fork();
 	if (k < 0) {
-		(void)close(cfd);
-		if (copy >= 0)
-			(void)close(copy);
+		close_fds(cfd, copy);
 		return fail_str(p, "p9emu: fork failed");
 	}
 	if (k == 0) {
 		(void)close(p->srv_fd);
-		p->srv_fd = cfd;
+		p->srv_fd = cfd[0];
 		/* A daemon must not keep the host stderr open. */
 		if (p->diag_fd >= 0)
 			(void)close(p->diag_fd);
@@ -374,16 +382,14 @@ sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 		p->notified = 0;
 		p->noteureg = 0;
 		set_tos_pid(p->pid);
-		if (p9emu_note_register(p) < 0)
+		if (p9emu_note_use(p, cfd[1]) < 0)
 			_exit(127);
 		if (p9emu_mem_use(p, copy) < 0)
 			_exit(127);
 		p9emu_trap_enable(p);
 		return 0;
 	}
-	(void)close(cfd);
-	if (copy >= 0)
-		(void)close(copy);
+	close_fds(cfd, copy);
 	return r;
 }
 

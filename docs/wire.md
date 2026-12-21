@@ -5,6 +5,10 @@ one `p9emu_wire_rep` (see `lib/wire.h`). `nr` is the Plan 9 syscall number.
 "data" is the request data. "reply" is the reply data. Strings in the data
 end with NUL. An int argument is sign-extended to 64 bits.
 
+The reply flag `P9EMU_WIRE_RNOTE` says that the server sent notes on the
+note socket since the last reply. The client reads the note socket only
+then. A note that comes later raises SIGIO.
+
 | syscall | arguments and data |
 |---|---|
 | open | a0 mode; data name |

@@ -44,7 +44,7 @@ exec_open(struct p9emu_proc *p, const char *name)
 	if (n >= P9EMU_WIRE_MAXDATA)
 		return (int)fail(p, "file name too long");
 	if (p9emu_remote_call_fd(p, P9_SYS_EXEC, NULL, name, n + 1, NULL, 0,
-	                         NULL, 0, NULL, &fd) < 0)
+	                         NULL, 0, NULL, &fd, 1) < 0)
 		return -1;
 	if (fd < 0)
 		return (int)fail(p, "p9emu: exec reply has no file");

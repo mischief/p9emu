@@ -21,6 +21,9 @@ int p9emu_sock_send_fds(int fd, const void *buf, size_t n, const int *fds,
 ssize_t p9emu_sock_recv_fds(int fd, void *buf, size_t n, int *fds,
                             unsigned nfds);
 
+/* A message with at most maxfds fds. Entries with no fd are -1. */
+ssize_t p9emu_sock_recv_fdv(int fd, void *buf, size_t n, int *fds,
+                            unsigned maxfds);
 /* A message with at most one fd. *ret_fd is -1 if there was none. */
 ssize_t p9emu_sock_recv_fd(int fd, void *buf, size_t n, int *ret_fd);
 

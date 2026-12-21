@@ -214,23 +214,31 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 	}
 }
 
-/* Send the reply, with fd if it is not -1. The reply closes fd. */
+/* Send the reply, with the fds that are not -1. The reply closes them. */
 static int
-reply(Conn *c, vlong ret, uint len, int fd)
+reply(Conn *c, vlong ret, uint len, int *fd)
 {
 	Wrep *rp;
-	int r;
+	int r, nfd;
 
 	rp = (Wrep*)c->out;
 	memset(rp, 0, sizeof *rp);
 	rp->ret = ret;
 	rp->len = len;
+	/* The client reads the note socket only when told. */
+	lock(&c->notelk);
+	if(c->notesent)
+		rp->flags |= P9EMU_WIRE_RNOTE;
+	c->notesent = 0;
+	unlock(&c->notelk);
 	if(ret < 0)
 		kstrcpy(rp->err, up->syserrstr, sizeof rp->err);
-	if(fd < 0)
+	nfd = fd[0] < 0 ? 0 : fd[1] < 0 ? 1 : 2;
+	if(nfd == 0)
 		return p9emu_sock_send(c->fd, c->out, sizeof *rp + len) < 0 ? -1 : 0;
-	r = p9emu_sock_send_fds(c->fd, c->out, sizeof *rp + len, &fd, 1);
-	close(fd);
+	r = p9emu_sock_send_fds(c->fd, c->out, sizeof *rp + len, fd, nfd);
+	while(nfd > 0)
+		close(fd[--nfd]);
 	return r < 0 ? -1 : 0;
 }
 
@@ -239,14 +247,15 @@ static int
 hello(Conn *c)
 {
 	Wreq q;
-	int hfd[3], i;
+	int hfd[3], nofd[2], i;
 
 	if(p9emu_sock_recv_fds(c->fd, &q, sizeof q, hfd, 3) != sizeof q || q.nr != P9EMU_WIRE_HELLO)
 		return -1;
 	for(i = 0; i < 3; i++)
 		if(newfd(lfdchan((void*)(uintptr)hfd[i])) != i)
 			return -1;
-	return reply(c, up->pid, 0, -1);
+	nofd[0] = nofd[1] = -1;
+	return reply(c, up->pid, 0, nofd);
 }
 
 /* A process started from Linux: a copy of the boot namespace. */
@@ -275,7 +284,7 @@ connproc(void *v)
 	Wreq *q;
 	ssize_t n;
 	uint outlen;
-	int outfd, infd;
+	int outfd[2], infd;
 	vlong r;
 
 	c = v;
@@ -300,7 +309,7 @@ connproc(void *v)
 			break;
 		}
 		outlen = 0;
-		outfd = -1;
+		outfd[0] = outfd[1] = -1;
 		if(q->nr == P9EMU_WIRE_NOTEFD)
 			r = notestart(c, infd);
 		else{
@@ -308,7 +317,7 @@ connproc(void *v)
 				close(infd);
 			notebegin(c, q->nr, q->flags, q->seq);
 			r = dispatch(c, q, (char*)(q + 1), (char*)c->in + n,
-				c->out + sizeof(Wrep), &outlen, &outfd);
+				c->out + sizeof(Wrep), &outlen, outfd);
 			noteend(c);
 		}
 		if(reply(c, r, outlen, outfd) < 0)

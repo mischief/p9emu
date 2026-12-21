@@ -116,6 +116,8 @@ notestart(Conn *c, int fd)
 		send(fd, c->early[i], strlen(c->early[i]), MSG_DONTWAIT|MSG_NOSIGNAL);
 		free(c->early[i]);
 	}
+	if(c->nearly > 0)
+		c->notesent = 1;
 	c->nearly = 0;
 	unlock(&c->notelk);
 	return 0;
@@ -197,6 +199,8 @@ postnote(Proc *p, int dolock, char *msg, int flag)
 	r = 0;
 	if(c->notefd >= 0){
 		r = send(c->notefd, buf, strlen(buf), MSG_DONTWAIT|MSG_NOSIGNAL) >= 0;
+		if(r)
+			c->notesent = 1;
 		if(r && p != up && c->insyscall)
 			interrupt(c);
 	}else if(c->nearly < nelem(c->early)){

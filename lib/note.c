@@ -416,16 +416,37 @@ handle(int sig, void (*fn)(int, siginfo_t *, void *))
 	(void)sigaction(sig, &sa, NULL);
 }
 
-/* Make SIGIO come to this process when the server sends a note. */
+/*
+ * Make SIGIO come to this process when the server sends a note. The fd is
+ * a socket, so O_NONBLOCK and O_ASYNC are its only status flags. It is
+ * already close-on-exec.
+ */
 static int
 own_note_fd(int fd)
 {
-	const int fl = fcntl(fd, F_GETFL);
-
-	if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK | O_ASYNC) < 0 ||
-	    fcntl(fd, F_SETOWN, getpid()) < 0 ||
-	    fcntl(fd, F_SETFD, FD_CLOEXEC) < 0)
+	if (fcntl(fd, F_SETFL, O_NONBLOCK | O_ASYNC) < 0 ||
+	    fcntl(fd, F_SETOWN, getpid()) < 0)
 		return -errno;
+	return 0;
+}
+
+/*
+ * In a fork child: use the note socket from the rfork reply. Without one,
+ * ask the server for a new one.
+ */
+int
+p9emu_note_use(struct p9emu_proc *p, int fd)
+{
+	if (fd < 0)
+		return p9emu_note_register(p);
+	const int r = own_note_fd(fd);
+	if (r < 0) {
+		(void)close(fd);
+		return r;
+	}
+	if (p->note_fd >= 0)
+		(void)close(p->note_fd);
+	p->note_fd = fd;
 	return 0;
 }
 

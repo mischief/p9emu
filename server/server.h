@@ -35,6 +35,7 @@ struct Conn {
 	char *psstate;	/* syscall name while insyscall, for /proc status */
 	char *early[5];	/* notes posted before the note socket, under notelk */
 	int nearly;
+	int notesent;	/* a note went out since the last reply */
 
 	/* For devproc, under its lock. */
 	Conn *tabnext;
