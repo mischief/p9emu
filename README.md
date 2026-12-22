@@ -148,6 +148,7 @@ window.
 | `P9EMU_ROOT` | the root | `$XDG_DATA_HOME/p9emu/root`, or `~/.local/share/p9emu/root` |
 | `P9EMU_SOCK` | the server socket | `$XDG_RUNTIME_DIR/p9emu.sock`, or `/tmp/p9emu-UID/p9emu.sock` |
 | `P9EMU_SERVER` | the server program | `p9emu-server` next to `p9emu`, or in the build tree |
+| `P9EMU_SDLDEBUG` | the server logs the events of its windows | off |
 
 One server runs for each socket. Each server has its own namespace,
 `/srv` and processes.

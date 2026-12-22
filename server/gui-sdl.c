@@ -21,6 +21,7 @@
 enum {
 	Wdefault = 1024,
 	Hdefault = 768,
+	Nrepaint = 3,	/* frames to present again after a show or expose */
 	/* Requests in a user event. */
 	Reqnew = 0,
 	Reqfree,
@@ -40,6 +41,7 @@ static struct {
 	Rendez	clipr;
 	int	clipdone;
 	char	*clip;		/* text to write, or text read */
+	int	debug;		/* P9EMU_SDLDEBUG: log window events */
 } sdl;
 
 static pthread_mutex_t initlk = PTHREAD_MUTEX_INITIALIZER;
@@ -438,6 +440,9 @@ event(SDL_Event *e)
 	curterm = t;
 	switch(e->type){
 	case SDL_WINDOWEVENT:
+		if(sdl.debug)
+			print("p9emu-server: window %d event %d %d %d\n", t->id,
+				e->window.event, e->window.data1, e->window.data2);
 		switch(e->window.event){
 		case SDL_WINDOWEVENT_CLOSE:
 			SDL_HideWindow(t->win);
@@ -447,7 +452,17 @@ event(SDL_Event *e)
 			resize(t, e->window.data1, e->window.data2);
 			break;
 		case SDL_WINDOWEVENT_EXPOSED:
+		case SDL_WINDOWEVENT_SHOWN:
+		case SDL_WINDOWEVENT_RESTORED:
+		case SDL_WINDOWEVENT_MAXIMIZED:
+		case SDL_WINDOWEVENT_FOCUS_GAINED:
+			/*
+			 * A window manager can map and raise the window in several
+			 * steps. Present again in the next frames, in case the
+			 * first present comes before the window can show it.
+			 */
 			present(t);
+			t->repaint = Nrepaint;
 			break;
 		case SDL_WINDOWEVENT_ENTER:
 			if(t->cur != nil)
@@ -492,6 +507,7 @@ sdlproc(void *a)
 
 	USED(a);
 	kprocdetach();
+	sdl.debug = getenv("P9EMU_SDLDEBUG") != nil;
 	if(sdlinit(SDL_INIT_VIDEO) < 0 || (sdl.evtype = SDL_RegisterEvents(1)) == (Uint32)-1){
 		print("p9emu-server: no screen: %s\n", SDL_GetError());
 		sdl.started = -1;
@@ -513,8 +529,11 @@ sdlproc(void *a)
 			lock(&t->lk);
 			dirty = t->isdirty;
 			unlock(&t->lk);
-			if(dirty)
+			if(dirty || t->repaint > 0){
+				if(t->repaint > 0)
+					t->repaint--;
 				present(t);
+			}
 		}
 	}
 }

@@ -63,6 +63,7 @@ struct Term
 	void	*cur;
 	uint	winid;
 	int	ready;		/* 1: window up, -1: failed */
+	int	repaint;	/* frames to present again; SDL thread only */
 	Rendez	readyr;
 };
 
