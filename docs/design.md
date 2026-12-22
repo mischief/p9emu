@@ -104,6 +104,14 @@ samples are queued, as 9front's hda driver does. `master` scales the
 samples. A server without a host audio device has no `#A`, so in a cpu
 session from drawterm, `/dev/audio` is drawterm's from `/mnt/term/dev`.
 
+devsrv tells srvmirror when a service in the root `/srv`
+comes, goes or gets a new name. srvmirror keeps a host stream socket
+and an accept thread for each. A connection starts a p9emu client that
+mounts the service and runs 9front's `exportfs -r` with the socket as
+its standard input and output. A `/srv` entry is one 9P connection, so
+a byte relay would mix the sessions of two host clients. The mount
+driver gives each its own fids and tags.
+
 The root file tree is a host directory with the 9front layout, for
 example a copy of the 9front ISO or a directory such as
 `~/.local/share/p9emu/root`.

@@ -123,8 +123,8 @@ p9emu_sock_owner(const char *path)
 	return fl.l_type == F_UNLCK ? -ESRCH : fl.l_pid;
 }
 
-int
-p9emu_sock_listen(const char *path)
+static int
+listen_type(const char *path, int type)
 {
 	struct sockaddr_un sa;
 
@@ -132,7 +132,7 @@ p9emu_sock_listen(const char *path)
 	const int r = sock_addr(path, &sa);
 	if (r < 0)
 		return r;
-	const int fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+	const int fd = socket(AF_UNIX, type | SOCK_CLOEXEC, 0);
 	if (fd < 0)
 		return -errno;
 	(void)unlink(path);
@@ -143,6 +143,26 @@ p9emu_sock_listen(const char *path)
 		return -e;
 	}
 	return fd;
+}
+
+int
+p9emu_sock_listen(const char *path)
+{
+	return listen_type(path, SOCK_SEQPACKET);
+}
+
+/* A stream socket, for 9P clients such as plan9port's 9p and Linux v9fs. */
+int
+p9emu_sock_listen_stream(const char *path)
+{
+	return listen_type(path, SOCK_STREAM);
+}
+
+/* Wake a thread that waits in accept on lfd. */
+int
+p9emu_sock_shutdown(int lfd)
+{
+	return shutdown(lfd, SHUT_RDWR) < 0 ? -errno : 0;
 }
 
 int

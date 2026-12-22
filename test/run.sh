@@ -109,6 +109,33 @@ bootfile)
 	kill $cpid
 	[ "$out" = "bar baz/cpu/1" ] || { echo "got '$out'"; cat "$tmp/c.log"; exit 1; }
 	;;
+srv-mirror)
+	# -S: /srv as host sockets that speak 9P, through exportfs.
+	SDL_VIDEODRIVER=dummy "$srv" -l "$(dirname "$0")/../rc" -r "$root" -S "$tmp/ns" \
+		-s "$tmp/m.sock" > "$tmp/m.log" 2>&1 &
+	mpid=$!
+	i=0
+	while [ ! -S "$tmp/m.sock" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
+	m() { "$emu" -s "$tmp/m.sock" "$bin/rc" -c "$1"; }
+	m "ramfs -S 'it''s'; mount -c '/srv/it''s' /mnt; echo hello >/mnt/greet" || exit 1
+	a=$("$NINEP" "$tmp/ns/it's" greet) || { cat "$tmp/m.log"; kill $mpid; exit 1; }
+	# Two host clients at once, each with its own 9P session.
+	"$NINEP" "$tmp/ns/it's" greet > "$tmp/c1" & c=$!
+	b=$("$NINEP" "$tmp/ns/it's" greet)
+	wait $c
+	m "mv '/srv/it''s' /srv/ram2" || exit 1
+	r=$("$NINEP" "$tmp/ns/ram2" greet)
+	[ -e "$tmp/ns/it's" ] && { echo "old name stays"; kill $mpid; exit 1; }
+	m "rm /srv/ram2" || exit 1
+	gone=$(ls "$tmp/ns" | grep -c ram2)
+	"$emu" -s "$tmp/m.sock" -k
+	wait $mpid
+	[ "$a $b $(cat "$tmp/c1") $r $gone" = "hello hello hello hello 0" ] || { echo "got '$a $b $r $gone'"; exit 1; }
+	# p9emu -k removes the mirror directory.
+	[ -e "$tmp/ns" ] && { echo "mirror stays after -k"; exit 1; }
+	# By default the mirror is next to the socket; boot was posted first.
+	"$NINEP" "$sock.srv/boot" lib/namespace | grep -q '^mount' || { echo "no default mirror"; exit 1; }
+	;;
 audio)
 	# #A on SDL's disk driver: the bytes, the volume and the write delay.
 	cp "$(dirname "$0")/p9/audio.c" "$tmp/audio.c" || exit 1

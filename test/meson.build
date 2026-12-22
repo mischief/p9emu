@@ -14,14 +14,16 @@ foreach t : ['aout', 'stack']
   test(t, exe, protocol: 'tap')
 endforeach
 
+ninep = executable('ninep', 'ninep.c')
+
 run_sh = files('run.sh')
 foreach t : ['cat-stdin', 'cat-file', 'cat-missing', 'echo', 'ls-root', 'rc-pipe',
-    'rc-status', 'wait-times', 'bind-exec', 'bind-private', 'rfork-n', 'union', 'env-boot', 'env-group', 'env-private', 'env-large', 'eqlock-note', 'root-mtpt', 'boot-int', 'bootfile', 'bootns', 'title', 'intr', 'ctl', 'dbg', 'broken', 'nsec', 'audio', 'acid', 'udp', 'announce-addr', 'autostart', 'bin-name', 'draw-term', 'ppid', 'nomnt',
+    'rc-status', 'wait-times', 'bind-exec', 'bind-private', 'rfork-n', 'union', 'env-boot', 'env-group', 'env-private', 'env-large', 'eqlock-note', 'root-mtpt', 'boot-int', 'bootfile', 'bootns', 'title', 'intr', 'ctl', 'dbg', 'broken', 'nsec', 'audio', 'srv-mirror', 'acid', 'udp', 'announce-addr', 'autostart', 'bin-name', 'draw-term', 'ppid', 'nomnt',
     'note-pipe', 'note-sigint', 'note-cc', 'srv', 'dup', 'proc-ps', 'proc-kill', 'threads',
     'newns', 'srv-boot', 'boot', 'daemon-pipe', 'plumb', 'webfs', 'draw']
   test('run-' + t, run_sh,
     args: [t, p9emu_exe.full_path(), p9emu_server.full_path(), get_option('p9root')],
-    depends: [p9emu_exe, p9emu_server],
-    env: {'P9_CPUTYPE': p9_cputype},
+    depends: [p9emu_exe, p9emu_server, ninep],
+    env: {'P9_CPUTYPE': p9_cputype, 'NINEP': ninep.full_path()},
   )
 endforeach

@@ -14,7 +14,7 @@ char *argv0;
 static void
 usage(void)
 {
-	fprint(2, "usage: p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-s socket]\n");
+	fprint(2, "usage: p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-S srvdir] [-s socket]\n");
 	exit(2);
 }
 
@@ -233,17 +233,54 @@ onusr2(int sig)
 	USED(sig);
 }
 
+static int termfd[2];
+static char *termsock;	/* the server socket, once this server holds it */
+
+static void
+onterm(int sig)
+{
+	char c;
+
+	c = sig;
+	write(termfd[1], &c, 1);
+}
+
+/* SIGTERM, as from p9emu -k, or SIGINT: remove the sockets, then die of it. */
+static void*
+termproc(void *v)
+{
+	char c;
+
+	USED(v);
+	while(read(termfd[0], &c, 1) != 1)
+		;
+	if(termsock != nil)
+		unlink(termsock);
+	srvmirrorexit();
+	signal(c, SIG_DFL);
+	raise(c);
+	_exit(1);
+	return nil;
+}
+
 /* SIGUSR2 interrupts a blocked host call in a connection thread. */
 static void
 setupsig(void)
 {
 	struct sigaction sa;
+	pthread_t t;
 
 	memset(&sa, 0, sizeof sa);
 	sa.sa_handler = onusr2;
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGUSR2, &sa, nil);
 	signal(SIGPIPE, SIG_IGN);
+	if(pipe2(termfd, O_CLOEXEC) < 0 || pthread_create(&t, nil, termproc, nil) != 0)
+		return;
+	pthread_detach(t);
+	sa.sa_handler = onterm;
+	sigaction(SIGTERM, &sa, nil);
+	sigaction(SIGINT, &sa, nil);
 }
 
 /* The installed share/p9emu, or the source tree's rc for a build-tree server. */
@@ -276,6 +313,7 @@ idleproc(void *v)
 		quiet = connections() == 0 ? quiet+1 : 0;
 		if(quiet >= 4){
 			unlink(idlesock);
+			srvmirrorexit();
 			_exit(0);
 		}
 	}
@@ -296,14 +334,15 @@ idlestart(char *sock)
 int
 main(int argc, char **argv)
 {
-	char *lib, *root, *sock, *xdg, buf[108];
+	char *lib, *root, *sock, *srvdir, *xdg, buf[108];
 	int ch, lfd, idle;
 
 	lib = nil;
 	root = nil;
 	sock = nil;
 	idle = 0;
-	while((ch = getopt(argc, argv, "Aec:l:r:s:")) != -1){
+	srvdir = nil;
+	while((ch = getopt(argc, argv, "Aec:l:r:S:s:")) != -1){
 		switch(ch){
 		case 'A':
 			netany = 1;
@@ -319,6 +358,9 @@ main(int argc, char **argv)
 			break;
 		case 'r':
 			root = optarg;
+			break;
+		case 'S':
+			srvdir = optarg;
 			break;
 		case 's':
 			sock = optarg;
@@ -366,6 +408,16 @@ main(int argc, char **argv)
 	lfd = p9emu_sock_listen(sock);
 	if(lfd < 0)
 		sysfatal("listen %s: %s", sock, strerror(-lfd));
+	termsock = strdup(sock);
+	/* /srv on the host: -S, then P9EMU_SRVDIR, then next to the socket. */
+	if(srvdir == nil)
+		srvdir = getenv("P9EMU_SRVDIR");
+	if(srvdir == nil)
+		srvdir = smprint("%s.srv", sock);
+	if(srvdir[0] != 0){
+		srvmirrorinit(hostabs(srvdir), hostabs(sock));
+		srvmirrorposted();
+	}
 	if(idle)
 		idlestart(sock);
 	serve(lfd);

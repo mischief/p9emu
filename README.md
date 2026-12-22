@@ -82,7 +82,7 @@ The full usage:
 p9emu [-t] [-s socket] program [arg ...]
 p9emu [-t] [-s socket] -b terminal|cpu [arg ...]
 p9emu [-s socket] -k
-p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-s socket]
+p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-S srvdir] [-s socket]
 ```
 
 - `program` is a path in the Plan 9 namespace. A name without a
@@ -92,6 +92,7 @@ p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-s socket]
 - `-k` stops the server.
 - `-c` reads a plan9.ini-style file of `name=value` lines into the
   boot environment, for example `service=cpu` or `nvram=`.
+- `-S` names the host directory that mirrors `/srv`: see below.
 
 The first `p9emu` starts the server. The server stops 2 seconds after
 its last client exits. Its log is the socket path with `.log`, for
@@ -133,6 +134,32 @@ session gets one SDL window when a process first opens `#i` (draw),
 Set `SDL_VIDEODRIVER` to choose the SDL driver, such as `dummy` for no
 window.
 
+### /srv on the host
+
+The server makes a unix socket for each service in `/srv`, with the
+same name, in a directory next to its socket: for example
+`$XDG_RUNTIME_DIR/p9emu.sock.srv`. `-S dir` or `P9EMU_SRVDIR` names
+another directory, and an empty name turns the mirror off. A connection to
+the socket speaks 9P2000: the server mounts the service and runs
+9front's `exportfs` on it. Each connection has its own 9P session.
+
+```sh
+p9emu rc -c 'ramfs -S ram'
+NAMESPACE=$XDG_RUNTIME_DIR/p9emu.sock.srv 9p ls ram        # plan9port
+9pfuse $XDG_RUNTIME_DIR/p9emu.sock.srv/ram /mnt/ram
+mount -t 9p -o trans=unix,version=9p2000 $XDG_RUNTIME_DIR/p9emu.sock.srv/ram /mnt/ram
+```
+
+- Use a directory for p9emu alone. A post replaces a socket of the same
+  name, so plan9port's namespace directory is not a good choice.
+- The server makes the directory with mode 0700 if it is missing.
+  Each socket has mode 0600. A client gets the
+  service as the server's user, without Plan 9 authentication.
+- A service that does not speak 9P, such as a posted pipe, closes the
+  connection.
+- `p9emu -k`, SIGTERM and SIGINT remove the sockets. A server that is
+  killed with SIGKILL leaves them: they refuse connections.
+
 ### Notes and stopping
 
 - Del in a rio window sends the note `interrupt`, as on 9front.
@@ -148,6 +175,7 @@ window.
 | `P9EMU_ROOT` | the root | `$XDG_DATA_HOME/p9emu/root`, or `~/.local/share/p9emu/root` |
 | `P9EMU_SOCK` | the server socket | `$XDG_RUNTIME_DIR/p9emu.sock`, or `/tmp/p9emu-UID/p9emu.sock` |
 | `P9EMU_SERVER` | the server program | `p9emu-server` next to `p9emu`, or in the build tree |
+| `P9EMU_SRVDIR` | the server mirrors `/srv` here, as `-S`; empty for none | the socket path with `.srv` |
 | `P9EMU_SDLDEBUG` | the server logs the events of its windows | off |
 
 One server runs for each socket. Each server has its own namespace,

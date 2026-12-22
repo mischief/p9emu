@@ -414,10 +414,36 @@ srvcreate(Chan *c, char *name, int omode, ulong perm)
 	wunlock(&srvlk);
 	poperror();
 
+	if(b == &srvroot)
+		srvmirroradd(name);
 	c->flag |= COPEN;
 	c->mode = OWRITE;
 
 	return c;
+}
+
+/* Mirror the services posted before srvmirrorinit, such as boot. */
+void
+srvmirrorposted(void)
+{
+	Srv *sp;
+	char **names;
+	int i, n;
+
+	rlock(&srvlk);
+	n = 0;
+	for(sp = srvroot.srv; sp != nil; sp = sp->link)
+		n++;
+	names = smalloc((n+1) * sizeof(char*));
+	i = 0;
+	for(sp = srvroot.srv; sp != nil; sp = sp->link)
+		kstrdup(&names[i++], sp->name);
+	runlock(&srvlk);
+	for(i = 0; i < n; i++){
+		srvmirroradd(names[i]);
+		free(names[i]);
+	}
+	free(names);
 }
 
 static void
@@ -454,6 +480,9 @@ srvremove(Chan *c)
 	wunlock(&srvlk);
 	poperror();
 
+	if(b == &srvroot)
+		srvmirrordel(sp->name);
+
 	if(sp->chan != nil)
 		cclose(sp->chan);
 	freelink(sp);
@@ -463,7 +492,7 @@ static int
 srvwstat(Chan *c, uchar *dp, int n)
 {
 	Board *b, *s;
-	char *strs;
+	char *strs, *old;
 	Dir d;
 	Link *lp;
 
@@ -520,6 +549,14 @@ srvwstat(Chan *c, uchar *dp, int n)
 			error(Eexist);
 		if(lookup(s->child, d.name, ~(ulong)0) != nil)
 			error(Eexist);
+		/* A rename in the root /srv moves its host socket. */
+		if(b == &srvroot && c->qid.type != QTDIR){
+			old = nil;
+			kstrdup(&old, lp->name);
+			srvmirrordel(old);
+			free(old);
+			srvmirroradd(d.name);
+		}
 		kstrdup(&lp->name, d.name);
 	}
 	if(d.uid != nil && *d.uid)
