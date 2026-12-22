@@ -116,17 +116,17 @@ srv-mirror)
 	mpid=$!
 	i=0
 	while [ ! -S "$tmp/m.sock" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
-	m() { "$emu" -s "$tmp/m.sock" "$bin/rc" -c "$1"; }
-	m "ramfs -S 'it''s'; mount -c '/srv/it''s' /mnt; echo hello >/mnt/greet" || exit 1
+	m() { "$emu" -s "$tmp/m.sock" "$bin/rc" -c "$1" || { echo "failed: $1"; cat "$tmp/m.log"; kill $mpid; exit 1; }; }
+	m "ramfs -S 'it''s'; mount -c '/srv/it''s' /mnt; echo hello >/mnt/greet"
 	a=$("$NINEP" "$tmp/ns/it's" greet) || { cat "$tmp/m.log"; kill $mpid; exit 1; }
 	# Two host clients at once, each with its own 9P session.
 	"$NINEP" "$tmp/ns/it's" greet > "$tmp/c1" & c=$!
 	b=$("$NINEP" "$tmp/ns/it's" greet)
 	wait $c
-	m "mv '/srv/it''s' /srv/ram2" || exit 1
+	m "mv '/srv/it''s' /srv/ram2"
 	r=$("$NINEP" "$tmp/ns/ram2" greet)
 	[ -e "$tmp/ns/it's" ] && { echo "old name stays"; kill $mpid; exit 1; }
-	m "rm /srv/ram2" || exit 1
+	m "rm /srv/ram2"
 	gone=$(ls "$tmp/ns" | grep -c ram2)
 	"$emu" -s "$tmp/m.sock" -k
 	wait $mpid

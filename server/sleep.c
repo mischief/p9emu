@@ -78,8 +78,9 @@ wakeup(Rendez *r)
 		r->p = nil;
 		p->r = nil;
 		p->state = Running;
-		procwakeup(p);
+		/* Unlike 9front, p can exit and be freed once it runs. */
 		unlock(&p->rlock);
+		procwakeup(p);
 	}
 	unlock(r);
 
