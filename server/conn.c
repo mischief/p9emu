@@ -275,13 +275,21 @@ static int
 hello(Conn *c)
 {
 	Wreq q;
+	Chan *ch;
 	int hfd[3], nofd[2], i;
 
 	if(p9emu_sock_recv_fds(c->fd, &q, sizeof q, hfd, 3) != sizeof q || q.nr != P9EMU_WIRE_HELLO)
 		return -1;
-	for(i = 0; i < 3; i++)
-		if(newfd(lfdchan((void*)(uintptr)hfd[i]), 0) != i)
+	for(i = 0; i < 3; i++){
+		ch = lfdchan((void*)(uintptr)hfd[i]);
+		/* rc and others take a fd whose path ends in /dev/cons as the console. */
+		if(isatty(hfd[i])){
+			pathclose(ch->path);
+			ch->path = addelem(addelem(newpath("/"), "dev", nil), "cons", nil);
+		}
+		if(newfd(ch, 0) != i)
 			return -1;
+	}
 	nofd[0] = nofd[1] = -1;
 	return reply(c, up->pid, 0, nofd);
 }

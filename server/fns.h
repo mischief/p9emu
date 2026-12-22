@@ -116,6 +116,7 @@ int		newfd(Chan*, int);
 Mhead*		newmhead(Chan*);
 Mount*		newmount(Chan*, int, char*, uvlong);
 Path*		newpath(char*);
+Path*		addelem(Path*, char*, Chan*);
 Pgrp*		newpgrp(void);
 Rgrp*		newrgrp(void);
 Proc*		newproc(void);

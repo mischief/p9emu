@@ -327,7 +327,7 @@ uniquepath(Path *p)
 	return p;
 }
 
-static Path*
+Path*
 addelem(Path *p, char *s, Chan *from)
 {
 	char *t;

@@ -26,6 +26,14 @@ run() {
 }
 
 case $case_ in
+tty-cons)
+	# A host tty is /dev/cons to fd2path, so rc prompts as on a console.
+	command -v script >/dev/null || exit 77
+	out=$(printf 'echo hi\nexit\n' | script -qc "\"$emu\" -s \"$sock\" \"$bin/rc\"" /dev/null | tr -d '\r') || exit 1
+	case $out in *"% hi"*) ;; *) echo "$out"; exit 1 ;; esac
+	out=$(echo 'echo hi' | run "$bin/rc") || exit 1
+	[ "$out" = hi ] || { echo "$out"; exit 1; }
+	;;
 cat-stdin)
 	out=$(printf 'hello\nworld\n' | run "$bin/cat") || exit 1
 	[ "$out" = "$(printf 'hello\nworld')" ]
