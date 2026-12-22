@@ -139,9 +139,10 @@ window.
 The server makes a unix socket for each service in `/srv`, with the
 same name, in a directory next to its socket: for example
 `$XDG_RUNTIME_DIR/p9emu.sock.srv`. `-S dir` or `P9EMU_SRVDIR` names
-another directory, and an empty name turns the mirror off. A connection to
-the socket speaks 9P2000: the server mounts the service and runs
-9front's `exportfs` on it. Each connection has its own 9P session.
+another directory, and an empty name turns the mirror off. Each share
+of `#σ` gets a socket in the directory with `.shr` in place of `.srv`.
+A connection to a socket speaks 9P2000, and the server serves it
+itself: an attach mounts the service, as `mount` does.
 
 ```sh
 p9emu rc -c 'ramfs -S ram'
@@ -155,8 +156,8 @@ mount -t 9p -o trans=unix,version=9p2000 $XDG_RUNTIME_DIR/p9emu.sock.srv/ram /mn
 - The server makes the directory with mode 0700 if it is missing.
   Each socket has mode 0600. A client gets the
   service as the server's user, without Plan 9 authentication.
-- A service that does not speak 9P, such as a posted pipe, closes the
-  connection.
+- A service that does not speak 9P gives an error, or waits as `mount`
+  of it does.
 - `p9emu -k`, SIGTERM and SIGINT remove the sockets. A server that is
   killed with SIGKILL leaves them: they refuse connections.
 

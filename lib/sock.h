@@ -11,7 +11,6 @@ int p9emu_sock_lock(const char *path);
 int p9emu_sock_owner(const char *path);
 int p9emu_sock_listen(const char *path);
 int p9emu_sock_listen_stream(const char *path);
-int p9emu_sock_shutdown(int lfd);
 int p9emu_sock_accept(int lfd);
 int p9emu_sock_connect(const char *path);
 int p9emu_sock_pair(int *ret_fds);

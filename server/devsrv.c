@@ -415,7 +415,7 @@ srvcreate(Chan *c, char *name, int omode, ulong perm)
 	poperror();
 
 	if(b == &srvroot)
-		srvmirroradd(name);
+		srvmirroradd(Mirsrv, name);
 	c->flag |= COPEN;
 	c->mode = OWRITE;
 
@@ -440,7 +440,7 @@ srvmirrorposted(void)
 		kstrdup(&names[i++], sp->name);
 	runlock(&srvlk);
 	for(i = 0; i < n; i++){
-		srvmirroradd(names[i]);
+		srvmirroradd(Mirsrv, names[i]);
 		free(names[i]);
 	}
 	free(names);
@@ -481,7 +481,7 @@ srvremove(Chan *c)
 	poperror();
 
 	if(b == &srvroot)
-		srvmirrordel(sp->name);
+		srvmirrordel(Mirsrv, sp->name);
 
 	if(sp->chan != nil)
 		cclose(sp->chan);
@@ -553,9 +553,9 @@ srvwstat(Chan *c, uchar *dp, int n)
 		if(b == &srvroot && c->qid.type != QTDIR){
 			old = nil;
 			kstrdup(&old, lp->name);
-			srvmirrordel(old);
+			srvmirrordel(Mirsrv, old);
 			free(old);
-			srvmirroradd(d.name);
+			srvmirroradd(Mirsrv, d.name);
 		}
 		kstrdup(&lp->name, d.name);
 	}

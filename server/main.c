@@ -416,7 +416,7 @@ main(int argc, char **argv)
 	if(srvdir == nil)
 		srvdir = smprint("%s.srv", sock);
 	if(srvdir[0] != 0){
-		srvmirrorinit(hostabs(srvdir), hostabs(sock));
+		srvmirrorinit(hostabs(srvdir));
 		srvmirrorposted();
 	}
 	if(idle)

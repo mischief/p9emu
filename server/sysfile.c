@@ -647,17 +647,26 @@ mountfix(Chan *c, uchar *op, long n, long maxn)
 static long
 kfread(int fd, uchar *p, long n, vlong *offp)
 {
-	long nn, nnn;
 	Chan *c;
-	vlong off;
 
 	validaddr((uintptr)p, n, 1);
 	c = fdtochan(fd, OREAD, 1, 1);
-
 	if(waserror()){
 		cclose(c);
 		nexterror();
 	}
+	n = chanread(c, p, n, offp);
+	cclose(c);
+	poperror();
+	return n;
+}
+
+/* Read from an open chan, as read and pread do. srvmirror uses it too. */
+long
+chanread(Chan *c, uchar *p, long n, vlong *offp)
+{
+	long nn, nnn;
+	vlong off;
 
 	/*
 	 * Directories pass the offset through: sysseek complains, but
@@ -700,9 +709,6 @@ kfread(int fd, uchar *p, long n, vlong *offp)
 		c->offset += nnn;
 		unlock(c);
 	}
-
-	cclose(c);
-	poperror();
 	return nnn;
 }
 

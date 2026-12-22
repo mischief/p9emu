@@ -93,6 +93,13 @@ struct Alarms
 	Proc	*head;
 };
 
+/* What srvmirror mirrors to the host. */
+enum
+{
+	Mirsrv,			/* the root /srv */
+	Mirshr,			/* the shares of #σ */
+};
+
 /*
  * Access types in namec & channel flags
  */

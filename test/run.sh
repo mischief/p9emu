@@ -110,7 +110,7 @@ bootfile)
 	[ "$out" = "bar baz/cpu/1" ] || { echo "got '$out'"; cat "$tmp/c.log"; exit 1; }
 	;;
 srv-mirror)
-	# -S: /srv as host sockets that speak 9P, through exportfs.
+	# -S: /srv and the shares as host sockets that speak 9P.
 	SDL_VIDEODRIVER=dummy "$srv" -l "$(dirname "$0")/../rc" -r "$root" -S "$tmp/ns" \
 		-s "$tmp/m.sock" > "$tmp/m.log" 2>&1 &
 	mpid=$!
@@ -126,13 +126,23 @@ srv-mirror)
 	m "mv '/srv/it''s' /srv/ram2"
 	r=$("$NINEP" "$tmp/ns/ram2" greet)
 	[ -e "$tmp/ns/it's" ] && { echo "old name stays"; kill $mpid; exit 1; }
+	# A share goes in ns.shr. The service stays open in the share.
+	m "mkdir '#σc'/sh; echo 3 > '#σc'/sh/r <>[3]/srv/ram2"
+	s=$("$NINEP" "$tmp/ns.shr/sh" greet)
 	m "rm /srv/ram2"
 	gone=$(ls "$tmp/ns" | grep -c ram2)
+	m "rm '#σc'/sh/r '#σc'/sh"
+	shgone=$(ls "$tmp/ns.shr" | wc -l)
+	[ "$a $b $(cat "$tmp/c1") $r $s $gone $shgone" = "hello hello hello hello hello 0 0" ] ||
+		{ echo "got '$a $b $r $s $gone $shgone'"; kill $mpid; exit 1; }
+	# A flush interrupts a read that blocks.
+	m "bind '#|' /mnt; srvfs pipes /mnt"
+	f=$("$NINEP" -f "$tmp/ns/pipes" data1)
+	[ "$(echo $f)" = "tag 5 error interrupted tag 6 type 109" ] || { echo "flush: $f"; kill $mpid; exit 1; }
 	"$emu" -s "$tmp/m.sock" -k
 	wait $mpid
-	[ "$a $b $(cat "$tmp/c1") $r $gone" = "hello hello hello hello 0" ] || { echo "got '$a $b $r $gone'"; exit 1; }
-	# p9emu -k removes the mirror directory.
-	[ -e "$tmp/ns" ] && { echo "mirror stays after -k"; exit 1; }
+	# p9emu -k removes the mirror directories.
+	[ -e "$tmp/ns" ] || [ -e "$tmp/ns.shr" ] && { echo "mirror stays after -k"; exit 1; }
 	# By default the mirror is next to the socket; boot was posted first.
 	"$NINEP" "$sock.srv/boot" lib/namespace | grep -q '^mount' || { echo "no default mirror"; exit 1; }
 	;;

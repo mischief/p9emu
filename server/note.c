@@ -63,6 +63,14 @@ procinterrupt(Proc *p)
 	unlock(&p->rlock);
 }
 
+/* Interrupt the kernel sleep of kernel process p, as a note does. */
+void
+kprocinterrupt(Proc *p)
+{
+	p->notepending = 1;
+	procinterrupt(p);
+}
+
 /* Under c->notelk. A signal stops a blocked host read or write. */
 static void
 interrupt(Conn *c)

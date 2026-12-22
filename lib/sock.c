@@ -158,13 +158,6 @@ p9emu_sock_listen_stream(const char *path)
 	return listen_type(path, SOCK_STREAM);
 }
 
-/* Wake a thread that waits in accept on lfd. */
-int
-p9emu_sock_shutdown(int lfd)
-{
-	return shutdown(lfd, SHUT_RDWR) < 0 ? -errno : 0;
-}
-
 int
 p9emu_sock_accept(int lfd)
 {

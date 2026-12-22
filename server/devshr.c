@@ -486,6 +486,7 @@ shrcreate(Chan *c, char *name, int omode, ulong perm)
 
 		poperror();
 		qunlock(&shrslk);
+		srvmirroradd(Mirshr, shr->name);
 
 		c->qid = shrqid(sch->level = Qcshr, shr->id);
 		sch->shr = shr;
@@ -599,6 +600,7 @@ shrremove(Chan *c)
 			if(*sl == shr){
 				*sl = shr->next;
 				shr->next = nil;
+				srvmirrordel(Mirshr, shr->name);
 				putshr(shr);
 				break;
 			}
@@ -672,7 +674,11 @@ shrwstat(Chan *c, uchar *dp, int n)
 			error(Ebadchar);
 		if(strlen(d.name) >= sizeof(up->genbuf))
 			error(Etoolong);
+		if(sch->level == Qcshr)
+			srvmirrordel(Mirshr, ent->name);
 		kstrdup(&ent->name, d.name);
+		if(sch->level == Qcshr)
+			srvmirroradd(Mirshr, ent->name);
 	}
 	if(d.uid != nil && *d.uid)
 		kstrdup(&ent->owner, d.uid);

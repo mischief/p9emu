@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
-/* ninep SOCKET PATH: read a file over 9P2000 from a unix socket, to stdout. */
+/*
+ * ninep [-f] SOCKET PATH: read a file over 9P2000 from a unix socket, to
+ * stdout. With -f, start one read, flush it, and print the replies.
+ */
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -13,6 +16,7 @@ enum {
 	Tversion = 100,
 	Tattach = 104,
 	Rerror = 107,
+	Tflush = 108,
 	Twalk = 110,
 	Topen = 112,
 	Tread = 116,
@@ -94,15 +98,65 @@ rpc(int fd, int type)
 	return m;
 }
 
+/* Send the message built from msg+7 with tag, and do not wait. */
+static void
+sendtag(int fd, int type, int tag)
+{
+	const size_t n = len;
+
+	len = 0;
+	put(n, 4);
+	put((uint64_t)type, 1);
+	put((uint64_t)tag, 2);
+	if (write(fd, msg, n) != (ssize_t)n) {
+		fprintf(stderr, "ninep: io: %s\n", strerror(errno));
+		exit(1);
+	}
+	len = 7;
+}
+
+/* Read with tag 5, flush it with tag 6, and print the replies. */
+static int
+flushread(int fd)
+{
+	put(1, 4);
+	put(0, 8);
+	put(Msize - 11, 4);
+	sendtag(fd, Tread, 5);
+	usleep(300000);
+	put(5, 2);
+	sendtag(fd, Tflush, 6);
+	for (;;) {
+		if (readn(fd, msg, 4) < 0)
+			return 1;
+		const size_t m = get(msg, 4);
+		if (m < 7 || m > Msize || readn(fd, msg + 4, m - 4) < 0)
+			return 1;
+		const int type = msg[4], tag = (int)get(msg + 5, 2);
+		if (type == Rerror)
+			printf("tag %d error %.*s\n", tag, (int)get(msg + 7, 2),
+			       msg + 9);
+		else
+			printf("tag %d type %d\n", tag, type);
+		if (type == Tflush + 1)
+			return 0;
+	}
+}
+
 int
 main(int argc, char **argv)
 {
 	struct sockaddr_un sa = {.sun_family = AF_UNIX};
 	char *wname[Maxwalk], *s;
-	int nw = 0;
+	int nw = 0, fflag = 0;
 
+	if (argc == 4 && strcmp(argv[1], "-f") == 0) {
+		fflag = 1;
+		argc--;
+		argv++;
+	}
 	if (argc != 3 || strlen(argv[1]) >= sizeof(sa.sun_path)) {
-		fprintf(stderr, "usage: ninep socket path\n");
+		fprintf(stderr, "usage: ninep [-f] socket path\n");
 		return 2;
 	}
 	memcpy(sa.sun_path, argv[1], strlen(argv[1]));
@@ -137,6 +191,8 @@ main(int argc, char **argv)
 	put(1, 4);
 	put(0, 1);
 	(void)rpc(fd, Topen);
+	if (fflag)
+		return flushread(fd);
 	for (uint64_t off = 0;;) {
 		put(1, 4);
 		put(off, 8);
