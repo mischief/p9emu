@@ -192,6 +192,12 @@ union)
 	out=$(run "$bin/rc" -c "bind -a /mnt/term$tmp/u /bin; cat /bin/hello") || exit 1
 	[ "$out" = x ]
 	;;
+intr)
+	# The ctl messages interrupt and nointerrupt.
+	cp "$(dirname "$0")/p9/intr.c" "$tmp/intr.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c intr.c && ${O}l -o intr intr.$O && ./intr") || exit 1
+	[ "$(echo $out)" = "blocked -1 pending -1 interrupted cleared 1" ] || { echo "$out"; exit 1; }
+	;;
 title)
 	# A write to /proc/n/args renames the host process, as ps shows it.
 	"$emu" -s "$sock" "$bin/rc" -c 'echo -n hello >/proc/$pid/args; sleep 2; echo' >/dev/null 2>&1 &

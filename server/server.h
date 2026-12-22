@@ -30,6 +30,7 @@ struct Conn {
 	int notesent;	/* a note went out since the last reply */
 	int notestopping;	/* notestop runs: the note thread must not interrupt */
 	int clientgone;	/* the note socket closed: requests are interrupted */
+	int intrpend;	/* a ctl interrupt that no sleep has taken yet */
 
 	/* For devproc, under its lock. */
 	Conn *tabnext;
@@ -62,6 +63,7 @@ int syserr(void);
 int notestart(Conn *c, int fd);
 void notestop(Conn *c);
 void notebegin(Conn *c, ulong nr, ulong flags, ulong seq);
+void ctlinterrupt(Conn *c, int on);
 void noteend(Conn *c);
 vlong rendezvous(uintptr tag, uintptr val, uchar *out, uint *outlen);
 void *_sysrendezvous(void *tag, void *val);

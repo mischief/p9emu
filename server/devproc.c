@@ -413,6 +413,10 @@ procwrite(Chan *c, void *va, long n, vlong off)
 	case Qctl:
 		if(strncmp(buf, "kill", 4) == 0)
 			postnote(pc->proc, 0, "sys: killed", NExit);
+		else if(strcmp(buf, "interrupt") == 0)
+			ctlinterrupt(pc, 1);
+		else if(strcmp(buf, "nointerrupt") == 0)
+			ctlinterrupt(pc, 0);
 		else if(strcmp(buf, "bootns") == 0 || strcmp(buf, "bootns\n") == 0){
 			/*
 			 * p9emu: later Linux clients copy this namespace, as

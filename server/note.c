@@ -182,7 +182,8 @@ notebegin(Conn *c, ulong nr, ulong flags, ulong seq)
 	c->insyscall = 1;
 	c->psstate = psname(nr);
 	c->curseq = seq;
-	if((flags & P9EMU_WIRE_FNOTE) || c->intrseq == seq || c->clientgone)
+	if((flags & P9EMU_WIRE_FNOTE) || c->intrseq == seq || c->clientgone ||
+	    c->intrpend)
 		up->notepending = 1;
 	unlock(&c->notelk);
 }
@@ -192,7 +193,26 @@ noteend(Conn *c)
 {
 	lock(&c->notelk);
 	c->insyscall = 0;
+	/* A sleep that returns Eintr clears notepending: then it is taken. */
+	if(!up->notepending)
+		c->intrpend = 0;
 	up->notepending = 0;
+	unlock(&c->notelk);
+}
+
+/*
+ * The ctl message interrupt, as 9front's procinterrupt: a sleep in the
+ * current or next request returns Eintr. nointerrupt cancels it.
+ */
+void
+ctlinterrupt(Conn *c, int on)
+{
+	lock(&c->notelk);
+	c->intrpend = on;
+	if(on && c->insyscall)
+		interrupt(c);
+	else if(!on && c->proc == _tryproc())
+		up->notepending = 0;
 	unlock(&c->notelk);
 }
 
@@ -243,11 +263,15 @@ rendezvous(uintptr tag, uintptr val, uchar *out, uint *outlen)
 
 	if(waserror())
 		return syserr();
-	if(up->notepending)
+	if(up->notepending){
+		up->notepending = 0;
 		error(Eintr);
+	}
 	r = _sysrendezvous((void*)tag, (void*)val);
-	if(r == (void*)~(uintptr)0 && up->notepending)
+	if(r == (void*)~(uintptr)0 && up->notepending){
+		up->notepending = 0;
 		error(Eintr);
+	}
 	poperror();
 	v = (uintptr)r;
 	memmove(out, &v, sizeof v);

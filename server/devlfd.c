@@ -82,11 +82,19 @@ lfdclose(Chan *c)
 	close((int)(uintptr)c->aux);
 }
 
+/* An interrupt takes notepending, as 9front's sleep does. */
+static void
+lfdintr(void)
+{
+	up->notepending = 0;
+	error(Eintr);
+}
+
 static void
 lfderror(void)
 {
 	if(errno == EINTR)
-		error(Eintr);
+		lfdintr();
 	oserror();
 }
 
@@ -96,7 +104,7 @@ lfdread(Chan *c, void *buf, long n, vlong off)
 	USED(off);	/* can't pread on pipes */
 
 	if(up->notepending)
-		error(Eintr);
+		lfdintr();
 	n = read((int)(uintptr)c->aux, buf, n);
 	if(n < 0)
 		lfderror();
@@ -109,7 +117,7 @@ lfdwrite(Chan *c, void *buf, long n, vlong off)
 	USED(off);	/* can't pread on pipes */
 
 	if(up->notepending)
-		error(Eintr);
+		lfdintr();
 	n = write((int)(uintptr)c->aux, buf, n);
 	if(n < 0)
 		lfderror();
