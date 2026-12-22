@@ -2,3 +2,5 @@ option('tests', type: 'boolean', value: true,
   description: 'Build test suite and fuzz targets')
 option('p9root', type: 'string', value: '',
   description: '9front root tree (with amd64/bin) for the run tests')
+option('trap', type: 'combo', choices: ['auto', 'sud', 'seccomp'], value: 'auto',
+  description: 'How the client catches Plan 9 syscalls: syscall user dispatch or a seccomp filter. auto is sud on x86_64, seccomp on aarch64')

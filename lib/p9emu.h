@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: ISC
-/* Internal definitions for the Plan 9 amd64 binary emulator. */
+/* Internal definitions for the Plan 9 binary emulator. */
 #ifndef P9EMU_P9EMU_H
 #define P9EMU_P9EMU_H
 
@@ -8,11 +8,22 @@
 
 #include "lib/p9sys.h"
 
-/* Plan 9 amd64 a.out: 32-byte big-endian header, then a 64-bit entry. */
-#define P9_S_MAGIC 0x8a97u
-#define P9_HDRSZ 40u
+/*
+ * Plan 9 a.out with a 64-bit entry: a 32-byte big-endian header, then the
+ * entry. The magic, text address and data alignment are as in sysexec.
+ */
+#if defined(__x86_64__)
+#define P9_MAGIC 0x8a97u /* S_MAGIC */
 #define P9_UTZERO UINT64_C(0x200000)
 #define P9_DATA_ALIGN UINT64_C(0x1fffff)
+#elif defined(__aarch64__)
+#define P9_MAGIC 0x8c47u /* R_MAGIC */
+#define P9_UTZERO UINT64_C(0x10000)
+#define P9_DATA_ALIGN UINT64_C(0xffff)
+#else
+#error "p9emu runs on amd64 and arm64 only"
+#endif
+#define P9_HDRSZ 40u
 #define P9_PGSIZE UINT64_C(0x1000)
 
 /*
@@ -26,7 +37,7 @@
 #define P9_ERRMAX 128
 #define P9_NNOTE 5u
 
-/* Size of struct Tos on amd64, and the offset of its pid field. */
+/* Size of struct Tos on amd64 and arm64, and the offset of its pid field. */
 #define P9_TOS_SIZE 72u
 #define P9_TOS_PID 64u
 

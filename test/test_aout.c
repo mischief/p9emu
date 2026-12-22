@@ -23,7 +23,7 @@ static void
 cat_header(uint8_t *h)
 {
 	memset(h, 0, P9_HDRSZ);
-	put_be32(h, P9_S_MAGIC);
+	put_be32(h, P9_MAGIC);
 	put_be32(h + 4, 0x41b5);
 	put_be32(h + 8, 0xad0);
 	put_be32(h + 12, 0x408);

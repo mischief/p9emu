@@ -28,9 +28,6 @@ uint64_t arch_sysnum(const ucontext_t *uc);
 void arch_sysargs(const ucontext_t *uc, uint64_t *arg, size_t n);
 void arch_set_ret(ucontext_t *uc, uint64_t r);
 
-/* Whether the SIGSYS came from the syscall trap. */
-int arch_is_trap(const siginfo_t *si);
-
 /* Copy the registers to and from a Ureg of p9_ureg_size bytes. */
 void arch_to_ureg(const ucontext_t *uc, void *u);
 void arch_from_ureg(ucontext_t *uc, const void *u);
@@ -53,10 +50,14 @@ int arch_fault_write(const ucontext_t *uc);
 void arch_exec_regs(ucontext_t *uc, uint64_t entry, uint64_t sp, uint64_t tos);
 
 /*
- * Make syscalls from Plan 9 code raise SIGSYS. A forked child calls this
+ * The syscall trap, in trap-sud.c or trap-seccomp.c: make syscalls from
+ * Plan 9 code raise SIGSYS. A forked child and a new image call this
  * again. On failure, return a message.
  */
-const char *arch_trap_enable(struct p9emu_proc *p);
+const char *trap_install(struct p9emu_proc *p);
+
+/* Whether the SIGSYS came from the syscall trap. */
+int trap_is_sigsys(const siginfo_t *si);
 
 /* Jump to the entry of a new image. */
 _Noreturn void arch_jump(uint64_t entry, uint64_t sp, uint64_t tos);

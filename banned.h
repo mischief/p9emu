@@ -8,6 +8,12 @@
  * banned.h before them would poison the headers themselves.
  */
 
+/* glibc before 2.38 has no strlcpy: lib/strlcpy.c supplies it. */
+#ifdef P9EMU_NEED_STRLCPY
+#include <stddef.h>
+size_t strlcpy(char *dst, const char *src, size_t size);
+#endif
+
 /* Dangerous string and input functions */
 #pragma GCC poison gets strcpy strcat strncpy strncat strtok sprintf vsprintf
 

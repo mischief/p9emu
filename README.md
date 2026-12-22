@@ -3,7 +3,7 @@
 Copyright (c) 2026 Nick Owens <mischief@offblast.org>  
 ISC License — see [LICENSE](LICENSE)
 
-p9emu runs 9front amd64 programs on Linux. It runs the a.out natively
+p9emu runs 9front amd64 and arm64 programs on Linux. It runs the a.out natively
 at the addresses that the 9front kernel uses. Each system call goes to
 a Plan 9 kernel, and that kernel runs in a Linux process. rc, rio,
 acme, mk and the compilers work, and a 9front terminal can boot.
@@ -12,8 +12,9 @@ This is a prototype.
 
 ## Requirements
 
-- Linux 6.17 or later, for `PR_SYS_DISPATCH_INCLUSIVE_ON`.
-- An amd64 CPU.
+- An amd64 or arm64 CPU. p9emu runs the binaries of the host CPU.
+- On amd64, Linux 6.17 or later, for `PR_SYS_DISPATCH_INCLUSIVE_ON`.
+  With `-Dtrap=seccomp`, or on arm64, any Linux with seccomp filters.
 - meson, ninja, a C compiler, and SDL2.
 - 7z (p7zip) and a 9front amd64 ISO, to make a root.
 
@@ -153,8 +154,10 @@ One server runs for each socket. Each server has its own namespace,
 
 ## How it works
 
-Linux syscall user dispatch sends each system call from the Plan 9 text
-to a SIGSYS handler in the client, `p9emu`. The client runs some calls
+Each system call from the Plan 9 address range raises SIGSYS in the
+client, `p9emu`. On amd64, Linux syscall user dispatch does this. On
+arm64, which has no syscall user dispatch, a seccomp filter on the pc
+does it. The meson option `trap` (`sud` or `seccomp`) picks one. The client runs some calls
 itself. It sends the others to `p9emu-server`, which runs the Plan 9
 kernel file code on host threads: chan.c, pgrp.c, sysfile.c, devmnt.c,
 devdraw and others. This code started from drawterm, and most of it
@@ -229,7 +232,9 @@ on the a.out header parser.
 |---|---|
 | `lib/aout.c` | a.out header parse and segment layout, as sysexec does it |
 | `lib/load.c` | map text, data and bss; build the stack with Tos and argv |
-| `lib/trap.c` | SIGSYS handler, syscall user dispatch, jump to the entry point |
+| `lib/trap.c` | SIGSYS handler, jump to the entry point |
+| `lib/trap-sud.c`, `lib/trap-seccomp.c` | the two ways to trap Plan 9 syscalls |
+| `lib/arch-amd64.c`, `lib/arch-arm64.c` | registers, Ureg, FPU state and the entry jump for each CPU |
 | `lib/sys.c` | syscall table; local handlers and calls to the server |
 | `lib/remote.c`, `lib/sock.c` | connection to the server |
 | `lib/wire.h`, `lib/p9sys.h` | message format; Plan 9 syscall numbers and flags |

@@ -52,7 +52,7 @@ load_fd(int fd, const char *path, struct p9emu_layout *ret)
 		err(1, "%s", path);
 	r = p9emu_aout_parse(hdr, (size_t)n, &a);
 	if (r < 0)
-		errx(1, "%s: not a Plan 9 amd64 binary", path);
+		errx(1, "%s: not a Plan 9 binary for this CPU", path);
 	r = p9emu_aout_layout(&a, ret);
 	if (r < 0)
 		errx(1, "%s: bad segment sizes or entry", path);

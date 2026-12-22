@@ -67,6 +67,23 @@ if host_machine.cpu_family() not in p9_cputypes
 endif
 p9_cputype = p9_cputypes[host_machine.cpu_family()]
 
+p9_compat = []
+if not meson.get_compiler('c').has_function('strlcpy', prefix: '#include <string.h>',
+    args: '-D_GNU_SOURCE')
+  add_project_arguments('-DP9EMU_NEED_STRLCPY', language: 'c')
+  p9_compat += 'strlcpy.c'
+endif
+
+# Older compilers, such as gcc 12, lack the option.
+no_sanitize_trap = meson.get_compiler('c').get_supported_arguments('-fno-sanitize-trap=all')
+
+# Linux has syscall user dispatch on x86_64 only. A seccomp filter works
+# on both.
+p9_trap = get_option('trap')
+if p9_trap == 'auto'
+  p9_trap = p9_cputype == 'amd64' ? 'sud' : 'seccomp'
+endif
+
 subdir('third_party/drawterm')
 subdir('lib')
 subdir('rc')

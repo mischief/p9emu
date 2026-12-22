@@ -113,8 +113,8 @@ bootenv(void)
 		strcpy(host, "p9emu");
 	host[sizeof host - 1] = 0;
 	bootset("sysname", host);
-	bootset("cputype", "amd64");
-	bootset("objtype", "amd64");
+	bootset("cputype", P9EMU_CPUTYPE);
+	bootset("objtype", P9EMU_CPUTYPE);
 	bootset("service", "terminal");
 	bootset("rootdir", "/root");
 	envfile("timezone", "/adm/timezone/local");
@@ -197,7 +197,7 @@ bootns(char *root, char *lib)
 	mustbind("#s", "/srv", MREPL|MCREATE);
 	mustbind("#d", "/fd", MREPL);
 	mustbind("#p", "/proc", MREPL);
-	mustbind("/amd64/bin", "/bin", MREPL);
+	mustbind("/" P9EMU_CPUTYPE "/bin", "/bin", MREPL);
 	mustbind("/rc/bin", "/bin", MAFTER);
 	/* p9emu's own commands, such as p9emuboot. */
 	r = smprint("#U%s/bin", lib);

@@ -119,7 +119,7 @@ p9emu_stack_build(uint8_t *base, size_t size, char *const *argv, uint32_t pid,
 		    argc >= ARG_MAX_BYTES / sizeof(uint64_t))
 			return -E2BIG;
 	}
-	const size_t need = P9_TOS_SIZE + nbytes + 8 * (argc + 2) + 8;
+	const size_t need = P9_TOS_SIZE + nbytes + 8 * (argc + 2) + 16;
 	if (need > size)
 		return -E2BIG;
 
@@ -128,7 +128,9 @@ p9emu_stack_build(uint8_t *base, size_t size, char *const *argv, uint32_t pid,
 	memcpy(tos + P9_TOS_PID, &pid, sizeof(pid));
 
 	char *s = (char *)tos - nbytes;
-	const uintptr_t av = ((uintptr_t)s - 8 * (argc + 1)) & ~(uintptr_t)7;
+	/* sp, at argc below argv, is 16-byte aligned, as arm64 needs. */
+	const uintptr_t av =
+	    (((uintptr_t)s - 8 * (argc + 2)) & ~(uintptr_t)15) + 8;
 	uint8_t *vec = (uint8_t *)av;
 	for (size_t i = 0; i < argc; i++) {
 		const size_t n = strlen(argv[i]) + 1;

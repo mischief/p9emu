@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: ISC
-/* Parse and lay out a Plan 9 amd64 a.out header. */
+/* Parse and lay out a Plan 9 a.out header. */
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -29,7 +29,7 @@ p9emu_aout_parse(const uint8_t *buf, size_t len, struct p9emu_aout *ret)
 
 	if (len < P9_HDRSZ)
 		return -ENOEXEC;
-	if (get_be32(buf) != P9_S_MAGIC)
+	if (get_be32(buf) != P9_MAGIC)
 		return -ENOEXEC;
 	ret->text = get_be32(buf + 4);
 	ret->data = get_be32(buf + 8);

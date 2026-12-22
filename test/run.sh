@@ -2,8 +2,10 @@
 # Run one 9front binary under p9emu with its own server:
 # run.sh CASE P9EMU SERVER ROOT. Exits 77 (skip) without a 9front root.
 case_=$1 emu=$2 srv=$3 root=${4:-${P9EMU_ROOT:-}}
-[ -n "$root" ] && [ -d "$root/amd64/bin" ] || { echo "no 9front root in '$root'"; exit 77; }
-bin=$root/amd64/bin
+cpu=${P9_CPUTYPE:-amd64}
+[ -n "$root" ] && [ -d "$root/$cpu/bin" ] || { echo "no 9front root in '$root'"; exit 77; }
+bin=$root/$cpu/bin
+case $cpu in arm64) O=7 ;; *) O=6 ;; esac
 tmp=$(mktemp -d) || exit 1
 sock=$tmp/sock
 SDL_VIDEODRIVER=dummy "$srv" -l "$(dirname "$0")/../rc" -r "$root" -s "$sock" > "$tmp/server.log" 2>&1 &
@@ -43,8 +45,8 @@ echo)
 	[ "$out" = "a b c" ]
 	;;
 ls-root)
-	out=$(run "$bin/ls" -d /amd64 /rc/lib/rcmain) || exit 1
-	[ "$out" = "$(printf '/amd64\n/rc/lib/rcmain')" ]
+	out=$(run "$bin/ls" -d /$cpu /rc/lib/rcmain) || exit 1
+	[ "$out" = "$(printf '/%s\n/rc/lib/rcmain' $cpu)" ]
 	;;
 rc-pipe)
 	out=$(run "$bin/rc" -c 'echo a b c | wc -w') || exit 1
@@ -156,7 +158,7 @@ boot-int)
 		run "$bin/rc" -c 'ps' 2>/dev/null | grep -q ' init$' && break
 		sleep 0.1
 	done
-	pid=$(pgrep -f '^p9emu: /amd64/init' -s 0 | head -1)
+	pid=$(pgrep -f "^p9emu: /$cpu/init" -s 0 | head -1)
 	[ -n "$pid" ] || { echo "no init"; exit 1; }
 	kill -INT "$pid"
 	sleep 1
@@ -192,7 +194,7 @@ union)
 	;;
 env-boot)
 	out=$(run "$bin/rc" -c 'echo $objtype; date >/dev/null && echo date') || exit 1
-	[ "$(echo $out)" = "amd64 date" ]
+	[ "$(echo $out)" = "$cpu date" ]
 	;;
 env-group)
 	# A child shares the environment; rfork e gives it a copy.
@@ -220,7 +222,7 @@ note-sigint)
 	# start it with SIGINT ignored.
 	set -m
 	cp "$(dirname "$0")/p9/notes.c" "$tmp/notes.c" || exit 1
-	run "$bin/rc" -c "cd /mnt/term$tmp && 6c notes.c && 6l -o notes notes.6" || exit 1
+	run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c notes.c && ${O}l -o notes notes.$O" || exit 1
 	mkfifo "$tmp/fifo" || exit 1
 	exec 3<>"$tmp/fifo"
 	for m in block stdin; do
@@ -238,7 +240,7 @@ note-sigint)
 note-cc)
 	# Build a test program with 9front's compiler, then check alarm and faults.
 	cp "$(dirname "$0")/p9/notes.c" "$tmp/notes.c" || exit 1
-	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && 6c notes.c && 6l -o notes notes.6 &&
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c notes.c && ${O}l -o notes notes.$O &&
 		./notes alarm; ./notes fault; echo \$status") || exit 1
 	exp="note: alarm
 sleep interrupted: interrupted
@@ -248,13 +250,13 @@ note: sys: trap: fault write addr=0x8 pc=0x"
 threads)
 	# libthread: RFMEM procs share memory; a fork without RFMEM does not.
 	cp "$(dirname "$0")/p9/threads.c" "$tmp/threads.c" || exit 1
-	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && 6c threads.c && 6l -o threads threads.6 && ./threads") || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c threads.c && ${O}l -o threads threads.$O && ./threads") || exit 1
 	[ "$(echo $out)" = "counter 4000 pids differ 1 child 1 [] private 1" ] || { echo "$out"; exit 1; }
 	;;
 draw)
 	# devdraw on SDL's dummy screen: draw, read back, and mouse input.
 	cp "$(dirname "$0")/p9/draw.c" "$tmp/draw.c" || exit 1
-	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && 6c draw.c && 6l -o draw draw.6 &&
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c draw.c && ${O}l -o draw draw.$O &&
 		bind -a '#i' /dev && bind -a '#m' /dev && ./draw &&
 		<>/dev/mouse {echo -n 'A 30 40 1' >/dev/mousein; read -c 37}") || exit 1
 	case $(echo $out) in "x8r8g8b8 1024 768 ff0000 m 30 40 1") ;; *) echo "$out"; exit 1 ;; esac
@@ -298,9 +300,9 @@ newns)
 	;;
 srv-boot)
 	# A process can only become none, and exec keeps the user.
-	out=$(run "$bin/rc" -c 'mount -C /srv/boot /n; ls /n/amd64/bin/rc; cat /dev/user; echo
+	out=$(run "$bin/rc" -c 'mount -C /srv/boot /n; ls /n/'$cpu'/bin/rc; cat /dev/user; echo
 		echo -n bob >/dev/user >[2]/dev/null && echo bad; auth/none cat /dev/user') || exit 1
-	case $(echo $out) in "/n/amd64/bin/rc $USER none") ;; *) echo "$out"; exit 1 ;; esac
+	case $(echo $out) in "/n/$cpu/bin/rc $USER none") ;; *) echo "$out"; exit 1 ;; esac
 	;;
 boot)
 	# p9emuboot starts factotum, then init runs cpurc and reads commands.

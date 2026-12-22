@@ -1,24 +1,18 @@
 // SPDX-License-Identifier: ISC
 /*
- * amd64: Linux syscall user dispatch catches the syscalls of the Plan 9
- * text. The stubs put the number in BP (RARG), the first argument at
- * 8(SP), and take the result from AX.
+ * amd64 registers. The syscall stubs put the number in BP (RARG), the first
+ * argument at 8(SP), and take the result from AX.
  */
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-#include <sys/prctl.h>
 #include <ucontext.h>
 
 #include "lib/arch.h"
 #include "lib/p9emu.h"
 #include "banned.h"
-
-#ifndef SYS_USER_DISPATCH
-#define SYS_USER_DISPATCH 2
-#endif
 
 /* amd64 Ureg, from /amd64/include/ureg.h. */
 struct p9_ureg {
@@ -66,12 +60,6 @@ void
 arch_set_ret(ucontext_t *uc, uint64_t r)
 {
 	uc->uc_mcontext.gregs[REG_RAX] = (greg_t)r;
-}
-
-int
-arch_is_trap(const siginfo_t *si)
-{
-	return si->si_code == SYS_USER_DISPATCH;
 }
 
 void
@@ -193,17 +181,6 @@ arch_exec_regs(ucontext_t *uc, uint64_t entry, uint64_t sp, uint64_t tos)
 		fp->mxcsr = 0x1f80;
 		fp->mxcr_mask = mask;
 	}
-}
-
-/* Linux clears syscall user dispatch on fork and exec. */
-const char *
-arch_trap_enable(struct p9emu_proc *p)
-{
-	if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_INCLUSIVE_ON,
-	          P9_UTZERO, p->text_end - P9_UTZERO, 0) < 0)
-		return "PR_SET_SYSCALL_USER_DISPATCH failed: needs Linux 6.17 "
-		       "or later";
-	return NULL;
 }
 
 /* execregs: Tos in AX, argc at sp, and R14 and R15 zero. */

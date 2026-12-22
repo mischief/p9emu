@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 /*
  * Run Plan 9 code natively and catch its syscalls. Only syscalls from the
- * Plan 9 text raise SIGSYS (see arch_trap_enable). Syscalls from the
+ * Plan 9 text raise SIGSYS (see trap_install). Syscalls from the
  * emulator, the handler and the signal return go to Linux as usual.
  */
 #include <errno.h>
@@ -51,7 +51,7 @@ on_sigsys(int sig, siginfo_t *si, void *ctx)
 	uint64_t arg[NARG];
 
 	(void)sig;
-	if (!arch_is_trap(si))
+	if (!trap_is_sigsys(si))
 		die("SIGSYS not from the syscall trap");
 	arch_sysargs(uc, arg, NARG);
 	cur->uc = uc;
@@ -90,7 +90,7 @@ setup_signal(void)
 void
 p9emu_trap_enable(struct p9emu_proc *p)
 {
-	const char *err = arch_trap_enable(p);
+	const char *err = trap_install(p);
 
 	if (err != NULL)
 		die(err);

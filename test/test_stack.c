@@ -35,7 +35,7 @@ test_build(void *arg)
 	CHECK(tos == (uintptr_t)base + STK - P9_TOS_SIZE, "Tos at the top");
 	memcpy(&pid, (const void *)(tos + P9_TOS_PID), sizeof(pid));
 	CHECK(pid == 42, "pid in Tos");
-	CHECK(sp % 8 == 0, "sp aligned");
+	CHECK(sp % 16 == 0, "sp aligned");
 	CHECK(word(sp) == 3, "argc at sp");
 	for (unsigned i = 0; i < 3; i++) {
 		const char *s = (const char *)word(sp + 8 + 8 * i);

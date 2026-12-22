@@ -22,5 +22,6 @@ foreach t : ['cat-stdin', 'cat-file', 'cat-missing', 'echo', 'ls-root', 'rc-pipe
   test('run-' + t, run_sh,
     args: [t, p9emu_exe.full_path(), p9emu_server.full_path(), get_option('p9root')],
     depends: [p9emu_exe, p9emu_server],
+    env: {'P9_CPUTYPE': p9_cputype},
   )
 endforeach

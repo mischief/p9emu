@@ -2,8 +2,8 @@
 # copies of drawterm; p9emu replaces some of them in server/. UBSan is off
 # here: drawterm passes NULL with length 0 to memmove. ASan stays on.
 dt_args = ['-w', '-fplan9-extensions', '-Wno-implicit-function-declaration', '-Wno-int-conversion',
-  '-Wno-incompatible-pointer-types', '-DPTHREAD', '-D_THREAD_SAFE', '-D_REENTRANT', '-fno-sanitize-trap=all',
-  '-fno-sanitize=undefined']
+  '-Wno-incompatible-pointer-types', '-DPTHREAD', '-D_THREAD_SAFE', '-D_REENTRANT',
+  '-fno-sanitize=undefined'] + no_sanitize_trap
 dt_opts = ['c_std=gnu11', 'warning_level=0', 'werror=false']
 dt_inc = include_directories('.', 'include')
 
@@ -39,4 +39,4 @@ dt_libdraw = static_library('dtdraw',
   override_options: dt_opts,
 )
 
-dt_kern_src = files('posix-amd64/tas.c', 'exportfs/exportsrv.c')
+dt_kern_src = files('exportfs/exportsrv.c')
