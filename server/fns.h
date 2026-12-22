@@ -210,6 +210,7 @@ int		spllo(void);
 void		splx(int);
 void		srvrenameuser(char*, char*);
 void		setbootns(Proc*);
+char*		procargs(Proc*);
 Block*		trimblock(Block*, int, int);
 long		unionread(Chan*, void*, long);
 void		unlock(Lock*);

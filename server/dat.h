@@ -447,6 +447,7 @@ struct Proc
 	Session	*sess;
 	ulong	noteid;		/* Equivalent of note group */
 	char	*args;		/* quoted argv from exec */
+	int	argsnew;	/* args written: the client sets its title */
 
 	/* Under the wait lock in proc.c. */
 	ulong	parentpid;

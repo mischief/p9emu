@@ -91,6 +91,21 @@ p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 	return r;
 }
 
+/* Show the name that a write to /proc/n/args gave, as ps does. */
+static void
+update_title(struct p9emu_proc *p)
+{
+	char buf[512];
+	size_t n = 0;
+
+	p->args_new = 0;
+	if (p9emu_remote_call(p, P9EMU_WIRE_ARGS, NULL, NULL, 0, NULL, 0, buf,
+	                      sizeof(buf) - 1, &n) < 0)
+		return;
+	buf[n] = '\0';
+	p9emu_title_set_str(buf);
+}
+
 /*
  * Send syscall nr with arguments a and the data d1 then d2. Copy at most
  * outmax bytes of the reply data to out, and its length to *ret_outlen.
@@ -141,6 +156,8 @@ p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 	/* A note that comes after the reply raises SIGIO. */
 	if (p->note_fd >= 0 && (rp->flags & P9EMU_WIRE_RNOTE))
 		p9emu_note_drain(p);
+	if (rp->flags & P9EMU_WIRE_RARGS)
+		p->args_new = 1;
 	if (rp->ret < 0) {
 		memcpy(p->err, rp->err, sizeof(p->err));
 		p->err[sizeof(p->err) - 1] = '\0';
@@ -151,5 +168,8 @@ p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 		memcpy(out, p->msg + sizeof(*rp), len);
 	if (ret_outlen != NULL)
 		*ret_outlen = len;
-	return rp->ret;
+	const int64_t ret = rp->ret;
+	if (p->args_new && nr != P9EMU_WIRE_ARGS)
+		update_title(p);
+	return ret;
 }

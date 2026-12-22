@@ -76,6 +76,7 @@ struct p9emu_proc {
 	int note_fd;          /* note socket to the server */
 	uint32_t seq;         /* count of server requests */
 	volatile int in_call; /* a server request is out */
+	int args_new;         /* the server has a new name for the title */
 	uint64_t notify;      /* handler from notify(2), or 0 */
 	int notified;         /* the handler runs */
 	uint64_t noteureg;    /* Ureg of the running handler */
@@ -156,6 +157,7 @@ int64_t p9emu_semrelease(struct p9emu_proc *p, int32_t *addr, int32_t count);
 /* title.c */
 void p9emu_title_init(void);
 void p9emu_title_set(char *const *argv);
+void p9emu_title_set_str(const char *s);
 
 /* exec.c */
 int64_t p9emu_exec_commit(struct p9emu_proc *p, const char *name,

@@ -86,6 +86,15 @@ p9emu_title_init(void)
 		area_len = v[3] - v[0];
 }
 
+/* Append s to the title at k. */
+static size_t
+put(size_t k, const char *s)
+{
+	for (; *s != '\0' && k + 1 < area_len; s++)
+		area[k++] = *s;
+	return k;
+}
+
 void
 p9emu_title_set(char *const *argv)
 {
@@ -93,15 +102,21 @@ p9emu_title_set(char *const *argv)
 
 	if (area == NULL || area_len < 2)
 		return;
-	const char *pre = "p9emu: ";
-	for (const char *s = pre; *s != '\0' && k + 1 < area_len; s++)
-		area[k++] = *s;
+	k = put(k, "p9emu: ");
 	for (size_t i = 0; argv[i] != NULL && k + 1 < area_len; i++) {
 		if (i > 0)
 			area[k++] = ' ';
-		for (const char *s = argv[i]; *s != '\0' && k + 1 < area_len;
-		     s++)
-			area[k++] = *s;
+		k = put(k, argv[i]);
 	}
+	memset(area + k, 0, area_len - k);
+}
+
+/* A title from one string, as /proc/n/args gives it. */
+void
+p9emu_title_set_str(const char *s)
+{
+	if (area == NULL || area_len < 2)
+		return;
+	const size_t k = put(put(0, "p9emu: "), s);
 	memset(area + k, 0, area_len - k);
 }

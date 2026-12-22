@@ -127,6 +127,15 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 		return s1 ? execopen(s1, out, outfd) : badarg();
 	case P9EMU_WIRE_EXECCOMMIT:
 		return execcommit(c, s1, d, e);
+	case P9EMU_WIRE_ARGS:
+		s1 = procargs(up);
+		r = strlen(s1);
+		if(r > P9EMU_WIRE_MAXDATA)
+			r = P9EMU_WIRE_MAXDATA;
+		memmove(out, s1, r);
+		free(s1);
+		*outlen = r;
+		return r;
 	case P9_SYS_EXITS:
 		setexits(c, s1 ? s1 : "", q->a[0], q->a[1]);
 		return 0;
@@ -231,6 +240,8 @@ reply(Conn *c, vlong ret, uint len, int *fd)
 		rp->flags |= P9EMU_WIRE_RNOTE;
 	c->notesent = 0;
 	unlock(&c->notelk);
+	if(c->proc != nil && c->proc->argsnew)
+		rp->flags |= P9EMU_WIRE_RARGS;
 	if(ret < 0)
 		kstrcpy(rp->err, up->syserrstr, sizeof rp->err);
 	nfd = fd[0] < 0 ? 0 : fd[1] < 0 ? 1 : 2;

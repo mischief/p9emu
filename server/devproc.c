@@ -437,6 +437,7 @@ procwrite(Chan *c, void *va, long n, vlong off)
 	case Qargs:
 		free(pc->proc->args);
 		pc->proc->args = smprint("%s [%s]", pc->proc->text, buf);
+		pc->proc->argsnew = 1;
 		break;
 	default:
 		unlock(&tablk);
@@ -444,6 +445,19 @@ procwrite(Chan *c, void *va, long n, vlong off)
 	}
 	unlock(&tablk);
 	return n;
+}
+
+/* The name that ps shows, for the host process title. */
+char*
+procargs(Proc *p)
+{
+	char *s;
+
+	lock(&tablk);
+	p->argsnew = 0;
+	s = smprint("%s", p->args != nil ? p->args : p->text);
+	unlock(&tablk);
+	return s;
 }
 
 Dev procdevtab = {

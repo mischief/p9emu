@@ -9,6 +9,11 @@ The reply flag `P9EMU_WIRE_RNOTE` says that the server sent notes on the
 note socket since the last reply. The client reads the note socket only
 then. A note that comes later raises SIGIO.
 
+The reply flag `P9EMU_WIRE_RARGS` says that a write to `/proc/n/args`
+renamed the process. The client then sends ARGS (1003), with no
+arguments; the reply is the new name, and the client puts it in its host
+process title.
+
 | syscall | arguments and data |
 |---|---|
 | open | a0 mode; data name |

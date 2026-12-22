@@ -192,6 +192,18 @@ union)
 	out=$(run "$bin/rc" -c "bind -a /mnt/term$tmp/u /bin; cat /bin/hello") || exit 1
 	[ "$out" = x ]
 	;;
+title)
+	# A write to /proc/n/args renames the host process, as ps shows it.
+	"$emu" -s "$sock" "$bin/rc" -c 'echo -n hello >/proc/$pid/args; sleep 2; echo' >/dev/null 2>&1 &
+	c=$!
+	for i in $(seq 30); do
+		tr '\0' ' ' </proc/$c/cmdline | grep -q 'rc \[hello\]' && break
+		sleep 0.1
+	done
+	t=$(tr '\0' ' ' </proc/$c/cmdline)
+	wait $c
+	case $t in "p9emu: rc [hello]"*) ;; *) echo "$t"; exit 1 ;; esac
+	;;
 env-boot)
 	out=$(run "$bin/rc" -c 'echo $objtype; date >/dev/null && echo date') || exit 1
 	[ "$(echo $out)" = "$cpu date" ]

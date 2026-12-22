@@ -30,6 +30,9 @@
  */
 #define P9EMU_WIRE_NOTEFD 1002u
 
+/* Get the name that ps shows, after a reply with RARGS. */
+#define P9EMU_WIRE_ARGS 1003u
+
 /* First byte of a note that ends the process without its handler. */
 #define P9EMU_WIRE_NOTEKILL '\001'
 
@@ -56,6 +59,9 @@ struct p9emu_wire_intr {
 
 /* In a reply: the server sent notes since the last reply. */
 #define P9EMU_WIRE_RNOTE 1u
+
+/* In a reply: a write to /proc/n/args changed the name of the process. */
+#define P9EMU_WIRE_RARGS 2u
 
 /* A reply: then len bytes of data. err is set when ret is -1. */
 struct p9emu_wire_rep {
