@@ -73,6 +73,10 @@ so_socket(int type, unsigned char *addr)
 	fd = socket(family(addr), type, 0);
 	if(fd < 0)
 		oserror();
+	/* An IPv6 socket reaches IPv4 too, through v4-mapped addresses. */
+	one = 0;
+	if(family(addr) == AF_INET6)
+		setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof one);
 
 	one = 1;
 	if(setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (char*)&one, sizeof(one)) > 0){
@@ -381,4 +385,79 @@ so_ifcstatus(int i, char *buf, int n)
 	}
 	freeifaddrs(ifa);
 	return m;
+}
+
+/*
+ * A UDP announce. A port of 0 is a client, such as dns, and binds all
+ * addresses. A fixed port on all addresses binds loopback without -A.
+ */
+int
+so_udpannounce(uchar *laddr, ushort lport)
+{
+	uchar addr[IPaddrlen];
+	int fd;
+
+	ipmove(addr, laddr);
+	if(!netany && lport != 0 && ipcmp(addr, IPnoaddr) == 0)
+		parseip(addr, "127.0.0.1");
+	fd = so_socket(S_UDP, addr);
+	if(waserror()){
+		close(fd);
+		nexterror();
+	}
+	so_bind(fd, 0, lport, addr);
+	poperror();
+	return fd;
+}
+
+static void
+tosockaddr(struct sockaddr_storage *ss, int fam, uchar *ip, ushort port)
+{
+	memset(ss, 0, sizeof *ss);
+	ss->ss_family = fam;
+	if(fam == AF_INET){
+		hnputs(&((struct sockaddr_in*)ss)->sin_port, port);
+		v6tov4((uchar*)&((struct sockaddr_in*)ss)->sin_addr.s_addr, ip);
+	}else{
+		hnputs(&((struct sockaddr_in6*)ss)->sin6_port, port);
+		memmove(&((struct sockaddr_in6*)ss)->sin6_addr, ip, IPaddrlen);
+	}
+}
+
+/* One datagram, and its sender in 9front's 16-byte form. */
+int
+so_recvfrom(int fd, void *d, int n, uchar *raddr, ushort *rport)
+{
+	struct sockaddr_storage ss;
+	socklen_t len;
+	int r;
+
+	len = sizeof ss;
+	r = recvfrom(fd, d, n, 0, (struct sockaddr*)&ss, &len);
+	if(r < 0)
+		return r;
+	ipmove(raddr, IPnoaddr);
+	*rport = 0;
+	if(ss.ss_family == AF_INET){
+		v4tov6(raddr, (uchar*)&((struct sockaddr_in*)&ss)->sin_addr.s_addr);
+		*rport = nhgets(&((struct sockaddr_in*)&ss)->sin_port);
+	}else if(ss.ss_family == AF_INET6){
+		memmove(raddr, &((struct sockaddr_in6*)&ss)->sin6_addr, IPaddrlen);
+		*rport = nhgets(&((struct sockaddr_in6*)&ss)->sin6_port);
+	}
+	return r;
+}
+
+int
+so_sendto(int fd, void *d, int n, uchar *raddr, ushort rport)
+{
+	struct sockaddr_storage ss;
+	socklen_t len;
+	int fam;
+
+	len = sizeof fam;
+	if(getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &fam, &len) < 0)
+		return -1;
+	tosockaddr(&ss, fam, raddr, rport);
+	return sendto(fd, d, n, 0, (struct sockaddr*)&ss, addrlen(&ss));
 }

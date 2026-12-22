@@ -61,6 +61,7 @@ struct Conv
 	uchar	raddr[IPaddrlen];
 	ushort	rport;
 	int	restricted;
+	int	headers;	/* udp: each message starts with a Udphdr */
 	char	cerr[KNAMELEN];
 	Proto*	p;
 };
@@ -433,8 +434,57 @@ ipclose(Chan *c)
 		cc->lport = 0;
 		cc->rport = 0;
 		close(cc->sfd);
+		cc->sfd = -1;
+		cc->headers = 0;
 		break;
 	}
+}
+
+/* 9front's Udphdr: the addresses and ports of a datagram. */
+enum {
+	Udphdrsize	= 3*IPaddrlen + 2 + 2,
+	Uraddr		= 0,
+	Uladdr		= IPaddrlen,
+	Uifcaddr	= 2*IPaddrlen,
+	Urport		= 3*IPaddrlen,
+	Ulport		= 3*IPaddrlen + 2,
+};
+
+static long
+udpread(Conv *c, uchar *a, long n)
+{
+	uchar raddr[IPaddrlen];
+	ushort rport;
+	int r;
+
+	if(n < Udphdrsize)
+		error(Ebadarg);
+	r = so_recvfrom(c->sfd, a + Udphdrsize, n - Udphdrsize, raddr, &rport);
+	if(r < 0){
+		oserrstr();
+		nexterror();
+	}
+	ipmove(a + Uraddr, raddr);
+	ipmove(a + Uladdr, c->laddr);
+	ipmove(a + Uifcaddr, c->laddr);
+	hnputs(a + Urport, rport);
+	hnputs(a + Ulport, c->lport);
+	return Udphdrsize + r;
+}
+
+static long
+udpwrite(Conv *c, uchar *a, long n)
+{
+	int r;
+
+	if(n < Udphdrsize)
+		error(Ebadarg);
+	r = so_sendto(c->sfd, a + Udphdrsize, n - Udphdrsize, a + Uraddr, nhgets(a + Urport));
+	if(r < 0){
+		oserrstr();
+		nexterror();
+	}
+	return n;
 }
 
 long
@@ -492,6 +542,8 @@ ipread(Chan *ch, void *a, long n, vlong offset)
 		return readstr(offset, p, n, buf);
 	case Qdata:
 		c = proto[PROTO(ch->qid)].conv[CONV(ch->qid)];
+		if(c->headers)
+			return udpread(c, a, n);
 		r = so_recv(c->sfd, a, n, 0);
 		if(r < 0){
 			oserrstr();
@@ -618,8 +670,26 @@ ipwrite(Chan *ch, void *a, long n, vlong offset)
 				setladdrport(c, fields[1]);
 				break;
 			}
+			if(c->p->stype == S_UDP){
+				/* As 9front's udp: no listen, datagrams come to data. */
+				if(c->sfd == -1)
+					c->sfd = so_udpannounce(c->laddr, c->lport);
+				setladdr(c);
+				c->state = "Announced";
+				return n;
+			}
+			if(c->sfd == -1){
+				c->sfd = so_socket(c->p->stype, c->laddr);
+				so_bind(c->sfd, 0, 0, c->laddr);
+			}
 			so_listen(c->sfd);
 			c->state = "Announced";
+			return n;
+		}
+		if(strcmp(fields[0], "headers") == 0){
+			if(c->p->stype != S_UDP)
+				error("bad control message");
+			c->headers = 1;
 			return n;
 		}
 		if(strcmp(fields[0], "bind") == 0){
@@ -637,6 +707,8 @@ ipwrite(Chan *ch, void *a, long n, vlong offset)
 	case Qdata:
 		x = &proto[PROTO(ch->qid)];
 		c = x->conv[CONV(ch->qid)];
+		if(c->headers)
+			return udpwrite(c, a, n);
 		r = so_send(c->sfd, a, n, 0);
 		if(r < 0){
 			oserrstr();
@@ -695,6 +767,7 @@ protoclone(Proto *p, char *user, int nfd)
 	c->lport = 0;
 	c->rport = 0;
 	c->sfd = nfd;
+	c->headers = 0;
 
 	unlock(&c->rlk);
 	unlock(&p->l);
@@ -854,7 +927,7 @@ lookupport(char *s)
 	for(i=0; tab[i].name; i++)
 		if(strcmp(s, tab[i].name) == 0)
 			return tab[i].num;
-	return 0;
+	return -1;
 }
 
 long
@@ -878,8 +951,9 @@ cswrite(Chan *c, void *a, long n, vlong offset)
 	if(nf != 3)
 		error("can't translate");
 
+	/* Port 0 is an announce of any port, such as udp!*!0. */
 	port = lookupport(f[2]);
-	if(port <= 0)
+	if(port < 0 || port == 0 && strcmp(f[1], "*") != 0)
 		error("no translation for port found");
 	if(strcmp(f[0], "net") == 0)
 		f[0] = "tcp";

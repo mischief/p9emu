@@ -225,6 +225,14 @@ mem 7
 jumped 7"
 	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
 	;;
+udp)
+	# A UDP announce with headers, as ndb/dns uses it.
+	cp "$(dirname "$0")/p9/udp.c" "$tmp/udp.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c udp.c && ${O}l -o udp udp.$O && ./udp") || exit 1
+	exp="got ping from loopback 1
+reply pong"
+	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
+	;;
 acid)
 	# acid: a stack trace of a process in a syscall, and leak.
 	[ -f "$root/sys/src/libc/port/pool.c" ] || exit 77
