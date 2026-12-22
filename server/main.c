@@ -197,6 +197,7 @@ bootns(char *root, char *lib)
 	mustbind("#s", "/srv", MREPL|MCREATE);
 	mustbind("#d", "/fd", MREPL);
 	mustbind("#p", "/proc", MREPL);
+	mustbind("#σ", "/shr", MREPL);
 	mustbind("/" P9EMU_CPUTYPE "/bin", "/bin", MREPL);
 	mustbind("/rc/bin", "/bin", MAFTER);
 	/* p9emu's own commands, such as p9emuboot. */

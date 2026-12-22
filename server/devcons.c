@@ -358,6 +358,7 @@ enum{
 	Qdrivers,
 	Qkmesg,
 	Qkprint,
+	Qmordor,
 	Qhostdomain,
 	Qhostowner,
 	Qnull,
@@ -390,6 +391,7 @@ static Dirtab consdir[]={
 	"hostowner",	{Qhostowner},	0,	0664,
 	"kmesg",	{Qkmesg},	0,		0440,
 	"kprint",	{Qkprint, 0, QTEXCL},	0,	DMEXCL|0440,
+	"mordor",	{Qmordor},	0,		0666,
 	"null",		{Qnull},	0,		0666,
 	"osversion",	{Qosversion},	0,		0444,
 	"pid",		{Qpid},		NUMSIZE,	0444,
@@ -655,6 +657,9 @@ consread(Chan *c, void *buf, long n, vlong off)
 	case Qkprint:
 		return qread(kprintoq, buf, n);
 
+	case Qmordor:
+		error("one does not simply read from mordor");
+
 	case Qtime:
 		return readtime((ulong)offset, buf, n);
 
@@ -858,6 +863,9 @@ conswrite(Chan *c, void *va, long n, vlong off)
 			buf[n-1] = 0;
 		kstrdup(&sysname, buf);
 		break;
+
+	case Qmordor:
+		error("one does not simply write into mordor");
 
 	default:
 		print("conswrite: 0x%llux\n", c->qid.path);

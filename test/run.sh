@@ -436,6 +436,12 @@ srv)
 	out=$(run "$bin/rc" -c 'cat /srv/p9emutest; rm /srv/p9emutest; ls /srv') || exit 1
 	[ "$(echo $out)" = "hello /srv/boot /srv/clone" ] || { echo "$out"; exit 1; }
 	;;
+shr)
+	# A share in #σc is a union of mounts that every namespace sees.
+	run "$bin/rc" -c "mkdir '#σc'/p9emutest; ramfs -S p9emushr; echo 3 > '#σc'/p9emutest/ram <>[3]/srv/p9emushr; rm /srv/p9emushr; echo hello > /shr/p9emutest/greet" || exit 1
+	out=$(run "$bin/rc" -c "rfork n; cat /shr/p9emutest/greet; ls '#σc'/p9emutest; rm '#σc'/p9emutest >[2=1]; rm '#σc'/p9emutest/ram '#σc'/p9emutest; ls /shr") || exit 1
+	[ "$(echo $out)" = "hello '#σc/p9emutest/ram' rm: #σc/p9emutest: directory not empty" ] || { echo "$out"; exit 1; }
+	;;
 dup)
 	out=$(run "$bin/rc" -c 'echo hi >/fd/1; cat /fd/1ctl') || exit 1
 	case $out in "hi

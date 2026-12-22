@@ -215,6 +215,7 @@ The server has these devices:
 | `#M`, `#L` | mount driver; host fds |
 | `#i`, `#m`, `#b` | draw, mouse and keyboard, on an SDL2 window |
 | `#A` | audio, on SDL2 audio; absent without a host audio device |
+| `#σ` | shares: unions of mounts that every namespace sees, at `/shr` |
 | `#S` | empty |
 
 The server posts the root as `/srv/boot`, so `auth/newns` makes the

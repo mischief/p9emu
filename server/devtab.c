@@ -15,6 +15,7 @@ extern Dev mntdevtab;
 extern Dev envdevtab;
 extern Dev lfddevtab;
 extern Dev srvdevtab;
+extern Dev shrdevtab;
 extern Dev dupdevtab;
 extern Dev procdevtab;
 extern Dev tlsdevtab;
@@ -36,6 +37,7 @@ Dev *devtab[] = {
 	&envdevtab,
 	&lfddevtab,
 	&srvdevtab,
+	&shrdevtab,
 	&dupdevtab,
 	&procdevtab,
 	&tlsdevtab,

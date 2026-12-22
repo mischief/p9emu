@@ -243,6 +243,7 @@ _Noreturn void	namelenerror(char*, int, char*);
 int		findmount(Chan**, Mhead**, int, int, Qid);
 int		eqchantdqid(Chan*, int, int, Qid, int);
 Chan*		cunique(Chan*);
+Chan*		createdir(Mhead*);
 int		canmount(Pgrp*);
 int		devmasked(Pgrp*, int);
 void		devmask(Pgrp*, int, char*);
