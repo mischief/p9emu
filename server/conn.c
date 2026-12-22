@@ -259,37 +259,45 @@ hello(Conn *c)
 }
 
 /*
- * The namespace that processes started from Linux copy, if a process
- * set it with "bootns" in its ctl file. Else they copy bootproc's.
+ * The namespace and environment that processes started from Linux copy,
+ * if a process set them with "bootns" in its ctl file. Else they copy
+ * bootproc's.
  */
 static struct {
 	QLock	lk;
 	Pgrp	*pgrp;
+	Egrp	*egrp;
 	Chan	*slash;
 	Chan	*dot;
 } bootns;
 
-/* Make the namespace of p the one that later Linux clients copy. */
+/* Make the namespace and environment of p the ones later clients copy. */
 void
 setbootns(Proc *p)
 {
 	Pgrp *pg, *opg;
+	Egrp *eg, *oeg;
 	Chan *slash, *dot, *oslash, *odot;
 
 	pg = newpgrp();
 	pgrpcpy(pg, p->pgrp, RFNAMEG);
+	eg = newegrp();
+	envcpy(eg, p->egrp);
 	slash = cclone(p->slash);
 	dot = cclone(p->dot);
 	qlock(&bootns.lk);
 	opg = bootns.pgrp;
+	oeg = bootns.egrp;
 	oslash = bootns.slash;
 	odot = bootns.dot;
 	bootns.pgrp = pg;
+	bootns.egrp = eg;
 	bootns.slash = slash;
 	bootns.dot = dot;
 	qunlock(&bootns.lk);
 	if(opg != nil){
 		closepgrp(opg);
+		closeegrp(oeg);
 		cclose(oslash);
 		cclose(odot);
 	}
@@ -305,20 +313,21 @@ newbootchild(Conn *c)
 	p->fgrp = dupfgrp(nil);
 	p->rgrp = newrgrp();
 	p->pgrp = newpgrp();
+	p->egrp = newegrp();
 	qlock(&bootns.lk);
 	if(bootns.pgrp != nil){
 		pgrpcpy(p->pgrp, bootns.pgrp, RFNAMEG);
+		envcpy(p->egrp, bootns.egrp);
 		p->slash = cclone(bootns.slash);
 		p->dot = cclone(bootns.dot);
 	}else{
 		pgrpcpy(p->pgrp, bootproc->pgrp, RFNAMEG);
+		envcpy(p->egrp, bootproc->egrp);
 		p->slash = cclone(bootproc->slash);
 		p->dot = cclone(bootproc->dot);
 	}
 	qunlock(&bootns.lk);
 	p->arg = c;
-	p->egrp = newegrp();
-	envcpy(p->egrp, bootproc->egrp);
 	p->sess = mallocz(sizeof *p->sess, 1);
 	if(p->sess == nil)
 		panic("no memory for a session");

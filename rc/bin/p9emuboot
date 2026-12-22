@@ -46,8 +46,15 @@ if(~ $bootargs tls* tcp*){
 	/boot/bind /$cputype/bin /bin
 	/boot/bind -a /rc/bin /bin
 	/boot/unmount /boot
-	# Processes started from Linux get this namespace too.
-	echo bootns >/proc/$pid/ctl
+	# Processes started from Linux get what init gives the console:
+	# its environment, and the namespace newns makes.
+	@{
+		rfork e
+		rm -f /env/n /env/x '/env/fn#connect'
+		objtype=$cputype
+		cat /adm/timezone/local >/env/timezone
+		auth/newns /bin/rc -c 'echo bootns >/proc/$pid/ctl'
+	}
 }
 if(~ $service terminal){
 	# A new user gets 9front's profile, which starts rio.

@@ -108,16 +108,17 @@ bootfile)
 	[ "$out" = "bar baz/cpu/1" ] || { echo "got '$out'"; cat "$tmp/c.log"; exit 1; }
 	;;
 bootns)
-	# "bootns" in a ctl file sets the namespace of later clients.
+	# "bootns" in a ctl file sets the namespace and env of later clients.
 	SDL_VIDEODRIVER=dummy "$srv" -r "$root" -s "$tmp/n.sock" > "$tmp/n.log" 2>&1 &
 	npid=$!
 	i=0
 	while [ ! -S "$tmp/n.sock" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
-	before=$("$emu" -s "$tmp/n.sock" "$bin/rc" -c 'rfork n; bind /env /n; echo bootns >/proc/$pid/ctl; ls /n | grep -c cputype')
-	after=$("$emu" -s "$tmp/n.sock" "$bin/rc" -c 'ls /n | grep -c cputype')
+	before=$("$emu" -s "$tmp/n.sock" "$bin/rc" -c 'rfork ne; bootvar=set; bind /env /n; echo bootns >/proc/$pid/ctl; ls /n | grep -c cputype')
+	after=$("$emu" -s "$tmp/n.sock" "$bin/rc" -c 'ls /n | grep -c cputype; echo $bootvar')
 	other=$("$emu" -s "$tmp/n.sock" "$bin/rc" -c '@{rfork n; echo bootns >/proc/$pid/ctl} >[2=1]; echo -n x' 2>&1)
 	kill $npid
-	[ "$before/$after" = "1/1" ] || { echo "got '$before/$after'"; cat "$tmp/n.log"; exit 1; }
+	after=$(echo $after)
+	[ "$before/$after" = "1/1 set" ] || { echo "got '$before/$after'"; cat "$tmp/n.log"; exit 1; }
 	# A writer in another namespace cannot set it.
 	case $other in *permission*) ;; *) echo "got '$other'"; exit 1 ;; esac
 	;;
