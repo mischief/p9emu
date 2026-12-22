@@ -16,7 +16,7 @@ endforeach
 
 run_sh = files('run.sh')
 foreach t : ['cat-stdin', 'cat-file', 'cat-missing', 'echo', 'ls-root', 'rc-pipe',
-    'rc-status', 'wait-times', 'bind-exec', 'bind-private', 'rfork-n', 'union', 'env-boot', 'env-group', 'env-private', 'env-large', 'eqlock-note', 'root-mtpt', 'boot-int', 'bootfile', 'bootns', 'title', 'intr', 'ctl', 'dbg', 'acid', 'udp', 'announce-addr', 'autostart', 'bin-name', 'draw-term', 'ppid', 'nomnt',
+    'rc-status', 'wait-times', 'bind-exec', 'bind-private', 'rfork-n', 'union', 'env-boot', 'env-group', 'env-private', 'env-large', 'eqlock-note', 'root-mtpt', 'boot-int', 'bootfile', 'bootns', 'title', 'intr', 'ctl', 'dbg', 'broken', 'acid', 'udp', 'announce-addr', 'autostart', 'bin-name', 'draw-term', 'ppid', 'nomnt',
     'note-pipe', 'note-sigint', 'note-cc', 'srv', 'dup', 'proc-ps', 'proc-kill', 'threads',
     'newns', 'srv-boot', 'boot', 'daemon-pipe', 'plumb', 'webfs', 'draw']
   test('run-' + t, run_sh,

@@ -225,6 +225,17 @@ mem 7
 jumped 7"
 	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
 	;;
+broken)
+	# A fault with no note handler: Broken until kill, as on 9front.
+	cp "$(dirname "$0")/p9/broken.c" "$tmp/broken.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c broken.c && ${O}l -o broken broken.$O && ./broken") || exit 1
+	exp="state Broken
+regs 1 pc in crash 1
+mem 5
+after note 1
+oldest gone 1"
+	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
+	;;
 udp)
 	# A UDP announce with headers, as ndb/dns uses it.
 	cp "$(dirname "$0")/p9/udp.c" "$tmp/udp.c" || exit 1

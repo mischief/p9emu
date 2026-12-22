@@ -401,6 +401,107 @@ stopreq(Conn *c, uvlong ureglen, uvlong fplen, char *d, char *e, uchar *out, uin
 	return dirty;
 }
 
+enum {
+	NBROKEN = 4,	/* as in 9front */
+};
+
+/* The Broken processes, oldest first. Under tablk. */
+static Conn *brokenq[NBROKEN];
+static int nbroken;
+
+/* Let a Broken process end. Under tablk. */
+void
+unbreak(Conn *c)
+{
+	int i;
+
+	for(i = 0; i < nbroken; i++)
+		if(brokenq[i] == c){
+			memmove(&brokenq[i], &brokenq[i+1], (nbroken-i-1) * sizeof brokenq[0]);
+			nbroken--;
+			break;
+		}
+	if(c->broken == 1){
+		c->broken = 2;
+		wakeup(&c->stopr);
+	}
+}
+
+static int
+isunbroken(void *a)
+{
+	Conn *c;
+
+	c = a;
+	return c->broken != 1 || c->clientgone;
+}
+
+/*
+ * A fault with no note handler, as 9front's pexit with freemem 0. The
+ * parent gets the wait message. The memory and registers stay for a
+ * debugger until kill.
+ */
+vlong
+brokenreq(Conn *c, uvlong ureglen, uvlong fplen, char *d, char *e)
+{
+	Proc *p;
+	Fgrp *fg;
+	Pgrp *pg;
+	Rgrp *rg;
+	Egrp *eg;
+	Chan *slash, *dot;
+	uchar *r;
+	int n;
+
+	n = e - d;
+	if(n > 2048 || ureglen > n || fplen != n - ureglen || (r = malloc(n)) == nil){
+		kstrcpy(up->syserrstr, Ebadarg, ERRMAX);
+		return -1;
+	}
+	memmove(r, d, n);
+	exitwait(c);
+
+	p = c->proc;
+	lock(&tablk);
+	fg = p->fgrp, p->fgrp = nil;
+	pg = p->pgrp, p->pgrp = nil;
+	rg = p->rgrp, p->rgrp = nil;
+	eg = p->egrp, p->egrp = nil;
+	slash = p->slash, p->slash = nil;
+	dot = p->dot, p->dot = nil;
+	if(nbroken == NBROKEN)
+		unbreak(brokenq[0]);
+	brokenq[nbroken++] = c;
+	free(c->dbgregs);
+	c->dbgregs = r;
+	c->ureglen = ureglen;
+	c->fplen = fplen;
+	c->broken = 1;
+	freedbg(c);
+	unlock(&tablk);
+	closefgrp(fg);
+	closepgrp(pg);
+	closergrp(rg);
+	closeegrp(eg);
+	cclose(slash);
+	cclose(dot);
+
+	for(;;){
+		if(!waserror()){
+			sleep(&c->stopr, isunbroken, c);
+			poperror();
+		}else
+			up->notepending = 0;
+		lock(&tablk);
+		if(isunbroken(c))
+			break;
+		unlock(&tablk);
+	}
+	unbreak(c);
+	unlock(&tablk);
+	return 0;
+}
+
 static void
 procclose(Chan *c)
 {
@@ -515,7 +616,7 @@ procread(Chan *c, void *va, long n, vlong off)
 		p = pc->proc;
 		ms = msnow() - p->time[TReal];
 		s = smprint("%-27s %-27s %-11s %11lud %11lud %11lud %11lud %11lud %11lud %11lud %11lud %11lud\n",
-			p->text, p->user, pc->stopped ? "Stopped" : pc->insyscall ? pc->psstate : "Running",
+			p->text, p->user, pc->broken ? "Broken" : pc->stopped ? "Stopped" : pc->insyscall ? pc->psstate : "Running",
 			p->time[TUser], p->time[TSys], ms, p->time[TCUser], p->time[TCSys],
 			p->time[TCReal], 0UL, (ulong)pc->basepri, (ulong)pc->basepri);
 		break;
@@ -527,13 +628,19 @@ procread(Chan *c, void *va, long n, vlong off)
 	case Qsegment:
 		return segread(pc, va, n, off);
 	case Qns:
-		pg = pc->proc->pgrp;
+		if((pg = pc->proc->pgrp) == nil){
+			unlock(&tablk);
+			error(Eprocdied);
+		}
 		incref(pg);
 		dot = pc->proc->dot;
 		incref(dot);
 		break;
 	case Qfd:
-		fg = pc->proc->fgrp;
+		if((fg = pc->proc->fgrp) == nil){
+			unlock(&tablk);
+			error(Eprocdied);
+		}
 		incref(fg);
 		dot = pc->proc->dot;
 		incref(dot);
@@ -683,7 +790,8 @@ stopwait(Conn *pc, int ctl)
 		unlock(&tablk);
 		error(Einuse);
 	}
-	if(pc->stopped){
+	/* As 9front: a Broken process does not run again. */
+	if(pc->stopped || pc->broken){
 		unlock(&tablk);
 		return;
 	}
@@ -828,7 +936,10 @@ procctlreq(Conn *pc, Cmdbuf *cb, Cmdtab *ct)
 		pc->hang = 0;
 		break;
 	case CMkill:
-		postnote(pc->proc, 0, "sys: killed", NExit);
+		if(pc->broken)
+			unbreak(pc);
+		else
+			postnote(pc->proc, 0, "sys: killed", NExit);
 		break;
 	case CMnoswap:
 		pc->noswap = 1;

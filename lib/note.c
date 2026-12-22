@@ -103,8 +103,9 @@ tv_ms(const struct timeval *tv)
 	return (uint64_t)tv->tv_sec * 1000 + (uint64_t)tv->tv_usec / 1000;
 }
 
-_Noreturn void
-p9emu_exits(struct p9emu_proc *p, const char *msg)
+/* Give the server the exit status and CPU times. Returns the status length. */
+static size_t
+exits_send(struct p9emu_proc *p, const char *msg)
 {
 	const char *m = msg != NULL ? msg : "";
 	const size_t n = strnlen(m, P9_ERRMAX - 1);
@@ -124,7 +125,31 @@ p9emu_exits(struct p9emu_proc *p, const char *msg)
 	                        0, NULL);
 	if (n > 0 && p->trace_fd >= 0)
 		p9emu_dprintf(p->trace_fd, "p9emu: exits: %s\n", buf);
-	_exit(n == 0 ? 0 : 1);
+	return n;
+}
+
+_Noreturn void
+p9emu_exits(struct p9emu_proc *p, const char *msg)
+{
+	_exit(exits_send(p, msg) == 0 ? 0 : 1);
+}
+
+/*
+ * End as a Broken process after a fault, as 9front's pexit does. The
+ * server keeps the memory and registers for a debugger until kill.
+ */
+static _Noreturn void
+broken(struct p9emu_proc *p, ucontext_t *uc, const char *msg)
+{
+	uint8_t regs[P9_UREG_MAX + P9_FPREGS_MAX];
+
+	(void)exits_send(p, msg);
+	arch_to_ureg(uc, regs);
+	const size_t fp = arch_fpregs_get(uc, regs + p9_ureg_size);
+	const uint64_t a[P9EMU_WIRE_NARG] = {p9_ureg_size, fp};
+	(void)p9emu_remote_call(p, P9EMU_WIRE_BROKEN, a, regs,
+	                        p9_ureg_size + fp, NULL, 0, NULL, 0, NULL);
+	_exit(1);
 }
 
 /*
@@ -375,7 +400,7 @@ on_fault(int sig, siginfo_t *si, void *ctx)
 		(void)snprintf(buf, sizeof(buf), "%u: suicide: %s\n", p->pid,
 		               msg);
 		p9emu_pprint(p, buf);
-		p9emu_exits(p, msg);
+		broken(p, uc, msg);
 	}
 	p->nnote = 0;
 	(void)queue(p, msg, 1);

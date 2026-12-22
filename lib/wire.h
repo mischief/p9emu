@@ -44,6 +44,12 @@
 #define P9EMU_WIRE_HOSTPID 1005u
 
 /*
+ * A fault with no handler: the process is Broken. The data is as for STOP.
+ * The server sends the wait message, then holds the reply until kill.
+ */
+#define P9EMU_WIRE_BROKEN 1006u
+
+/*
  * First byte of a ctl message for the client on the note socket: "stop",
  * "nice n" or "cpu n". It is not a note.
  */

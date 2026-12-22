@@ -81,6 +81,11 @@ acid reads `/proc/n/text`, `segment`, `mem`, `regs` and `fpregs`.
   FPsave: a[0] and a[1] are their sizes. `regs` and `fpregs` of a
   stopped process are this copy. If a debugger wrote them, the reply has
   ret 1 and the new copy, and the client loads it.
+- BROKEN (1006) has the data of STOP. A fault with no note handler
+  sends it after EXITS, as 9front's pexit makes the process Broken. The
+  server sends the wait message and closes the files and namespace. The
+  process stays in `/proc` for acid until `kill` or until four newer
+  processes break. Then the reply comes and the client exits.
 - `/proc/n/text` opens the image that exec read, and `segment` lists the
   stack, text, data and bss of the a.out header and the Linux maps.
 

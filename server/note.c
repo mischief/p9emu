@@ -257,6 +257,12 @@ postnote(Proc *p, int dolock, char *msg, int flag)
 	/* The client reads an empty message as hangup, so drop it. */
 	if(c == nil || p->kp || msg == nil || msg[0] == 0)
 		return 0;
+	/* A Broken process takes no notes. NExit callers hold tablk. */
+	if(c->broken){
+		if(flag == NExit)
+			unbreak(c);
+		return 0;
+	}
 	/* NExit: the client ends at once, without the notify handler. */
 	if(flag == NExit)
 		snprint(buf, sizeof buf, "%c%s", P9EMU_WIRE_NOTEKILL, msg);

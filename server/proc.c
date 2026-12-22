@@ -307,15 +307,17 @@ unlinkchild(Proc *par, Proc *p)
 		}
 }
 
-/* The client is gone: send the wait message and free the process. */
+/* Send the wait message to the parent, once. */
 void
-connexit(Conn *c)
+exitwait(Conn *c)
 {
 	Proc *p, *ch, *par;
-	Waitq *w;
 	char *msg, *st;
 	ulong t[3];
 
+	if(c->waitsent)
+		return;
+	c->waitsent = 1;
 	p = c->proc;
 	/* As in 9front's pexit: a status names the process. */
 	st = nil;
@@ -349,7 +351,17 @@ connexit(Conn *c)
 	}
 	unlock(&waitlk);
 	free(msg);
+}
 
+/* The client is gone: send the wait message and free the process. */
+void
+connexit(Conn *c)
+{
+	Proc *p;
+	Waitq *w;
+
+	exitwait(c);
+	p = c->proc;
 	while((w = p->waitq) != nil){
 		p->waitq = w->next;
 		free(w->msg);
@@ -357,13 +369,20 @@ connexit(Conn *c)
 	}
 	free(c->exitmsg);
 	free(p->args);
-	closefgrp(p->fgrp);
-	closepgrp(p->pgrp);
-	closergrp(p->rgrp);
-	closeegrp(p->egrp);
+	/* A Broken process closed these already. */
+	if(p->fgrp != nil)
+		closefgrp(p->fgrp);
+	if(p->pgrp != nil)
+		closepgrp(p->pgrp);
+	if(p->rgrp != nil)
+		closergrp(p->rgrp);
+	if(p->egrp != nil)
+		closeegrp(p->egrp);
 	closesession(p->sess);
-	cclose(p->slash);
-	cclose(p->dot);
+	if(p->slash != nil)
+		cclose(p->slash);
+	if(p->dot != nil)
+		cclose(p->dot);
 	free(p);
 }
 

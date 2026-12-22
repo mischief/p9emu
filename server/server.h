@@ -63,6 +63,8 @@ struct Conn {
 	int ureglen;
 	int fplen;
 	int regsdirty;	/* the stop reply gives the client new registers */
+	int broken;	/* 1 while Broken, 2 after kill */
+	int waitsent;	/* the parent has the wait message */
 
 	/* For devproc, under its lock. */
 	Conn *tabnext;
@@ -105,6 +107,9 @@ enum {
 	PCtrace,
 	PCtracesys,
 };
+vlong brokenreq(Conn*, uvlong ureglen, uvlong fplen, char *d, char *e);
+void unbreak(Conn*);
+void exitwait(Conn*);
 vlong stopreq(Conn *c, uvlong ureglen, uvlong fplen, char *d, char *e, uchar *out, uint *outlen);
 void noteend(Conn *c);
 vlong rendezvous(uintptr tag, uintptr val, uchar *out, uint *outlen);
