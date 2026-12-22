@@ -225,6 +225,11 @@ mem 7
 jumped 7"
 	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
 	;;
+nsec)
+	cp "$(dirname "$0")/p9/nsec.c" "$tmp/nsec.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c nsec.c && ${O}l -o nsec nsec.$O && ./nsec") || exit 1
+	[ "$out" = "step 1" ] || { echo "$out"; exit 1; }
+	;;
 broken)
 	# A fault with no note handler: Broken until kill, as on 9front.
 	cp "$(dirname "$0")/p9/broken.c" "$tmp/broken.c" || exit 1

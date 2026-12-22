@@ -8,6 +8,7 @@
 #include	"dat.h"
 #include	"fns.h"
 #include	"error.h"
+#include	"server.h"
 
 #include 	"keyboard.h"
 #include	<draw.h>
@@ -54,7 +55,7 @@ static struct
 };
 
 char	*sysname;
-vlong	fasthz = 1000;
+vlong	fasthz = 1000000000;	/* fastticks are monotonic ns */
 
 static int	readtime(ulong, char*, int);
 static int	readbintime(char*, int);
@@ -915,12 +916,12 @@ readtime(ulong off, char *buf, int n)
 	ulong sec;
 	char str[7*NUMSIZE];
 
-	sec = seconds();
-	nsec = (vlong)sec*1000000000LL;
+	nsec = hostnsec();
+	sec = nsec / 1000000000;
 	snprint(str, sizeof(str), "%*.0lud %*.0llud %*.0llud %*.0llud ",
 		NUMSIZE-1, sec,
 		VLNUMSIZE-1, nsec,
-		VLNUMSIZE-1, ticks(),
+		VLNUMSIZE-1, hostticks(),
 		VLNUMSIZE-1, fasthz);
 	return readstr(off, buf, n, str);
 }
@@ -949,13 +950,13 @@ readbintime(char *buf, int n)
 	uchar *b = (uchar*)buf;
 
 	i = 0;
-	nsec = (ulong)seconds()*1000000000LL;
+	nsec = hostnsec();
 	if(n >= 3*sizeof(uvlong)){
 		vlong2le(b+2*sizeof(uvlong), fasthz);
 		i += sizeof(uvlong);
 	}
 	if(n >= 2*sizeof(uvlong)){
-		vlong2le(b+sizeof(uvlong), ticks());
+		vlong2le(b+sizeof(uvlong), hostticks());
 		i += sizeof(uvlong);
 	}
 	if(n >= 8){

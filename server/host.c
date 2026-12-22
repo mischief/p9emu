@@ -50,6 +50,16 @@ hostnsec(void)
 	return (vlong)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
 
+/* The fastticks of /dev/bintime: monotonic ns, with fasthz 1e9. */
+uvlong
+hostticks(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uvlong)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
 /* exportfs needs this; drawterm defines it in its main program. */
 char*
 estrdup(char *s)

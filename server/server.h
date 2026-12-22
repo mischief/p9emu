@@ -6,6 +6,7 @@
 /* host.c */
 char *getuser(void);
 vlong hostnsec(void);
+uvlong hostticks(void);
 char *estrdup(char *s);
 char *hostabs(char *path);
 
