@@ -103,6 +103,36 @@ useterm(Chan *c)
 		error(Ehungup);
 }
 
+/*
+ * The Term of c, and set curterm. A chan with dev 0 is from a bind at
+ * boot: it takes the Term of the caller's session, and with make, an open
+ * makes the window. Without make it returns nil if there is no window.
+ */
+Term*
+termfor(Chan *c, int make)
+{
+	Session *s;
+	Term *t;
+
+	if(c->dev != 0){
+		useterm(c);
+		return curterm;
+	}
+	t = nil;
+	if((s = up->sess) != nil){
+		qlock(s);
+		t = s->term;
+		qunlock(s);
+	}
+	if(t != nil && !t->gone){
+		curterm = t;
+		return t;
+	}
+	if(!make)
+		return nil;
+	return termattach();
+}
+
 /* The list, for the SDL process. Terms are never removed from it. */
 Term*
 termlist(void)

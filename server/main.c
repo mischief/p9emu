@@ -197,6 +197,14 @@ bootns(char *root, char *lib)
 	mustbind("#c", "/dev", MBEFORE);
 	/* As bootrc: factotum finds #¤/caphash in /dev. */
 	mustbind("#¤", "/dev", MAFTER);
+	/*
+	 * As 9front's screenrc: draw and mouse, if the server can open a
+	 * window. Without one, a cpu session finds drawterm's in /mnt/term.
+	 */
+	if(getenv("DISPLAY") != nil || getenv("WAYLAND_DISPLAY") != nil || getenv("SDL_VIDEODRIVER") != nil){
+		mustbind("#i", "/dev", MAFTER);
+		mustbind("#m", "/dev", MAFTER);
+	}
 	mustbind("#e", "/env", MREPL|MCREATE);
 	mustbind("#s", "/srv", MREPL|MCREATE);
 	mustbind("#d", "/fd", MREPL);

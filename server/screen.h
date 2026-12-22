@@ -73,6 +73,7 @@ extern	Cursorinfo arrow;
 Term*	termattach(void);
 Term*	termget(Chan*);
 void	useterm(Chan*);
+Term*	termfor(Chan*, int);
 Term*	termlist(void);
 void	termopen(Term*);
 void	termclose(Term*);

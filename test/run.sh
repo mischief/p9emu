@@ -97,6 +97,9 @@ draw-term)
 	# A new namespace in the same session shares the window, as kbdfs does.
 	d=$(run "$bin/rc" -c "@{rfork n; bind -a '#i' /dev; x=\`{cat /dev/draw/new}}; bind -a '#i' /dev; cat /dev/draw/new" | awk '{print $1}') || exit 1
 	[ "$a $b $c $d" = "1 1 2 2" ] || { echo "$a $b $c $d"; exit 1; }
+	# The server binds #i and #m at boot. A list makes no window; an open does.
+	e=$(run "$bin/rc" -c 'ls /dev/draw /dev/mouse; ls /dev/draw <[3]/dev/draw/new') || exit 1
+	[ "$(echo $e)" = "/dev/draw/new /dev/mouse /dev/draw/1 /dev/draw/new" ] || { echo "$e"; exit 1; }
 	;;
 bin-name)
 	# A program name without a slash is in /bin of the namespace.

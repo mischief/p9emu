@@ -27,7 +27,7 @@ usage(void)
 {
 	p9emu_dprintf(
 	    STDERR_FILENO,
-	    "usage: p9emu [-t] [-s socket] program [arg ...]\n"
+	    "usage: p9emu [-t] [-s socket] [program [arg ...]]\n"
 	    "       p9emu [-t] [-s socket] -b terminal|cpu [arg ...]\n"
 	    "       p9emu [-s socket] -k\n");
 	exit(2);
@@ -302,8 +302,12 @@ main(int argc, char *argv[])
 		argv = boot_argv(service, argc, argv);
 		argc += 4;
 	}
-	if (argc < 1)
-		usage();
+	/* No program: an interactive rc in $home, as on a 9front console. */
+	static char *shell[] = {"rc", "-c", "cd; exec rc -i", NULL};
+	if (argc < 1) {
+		argv = shell;
+		argc = 3;
+	}
 
 	/* Plan 9 processes do not wait for Linux children; the server keeps
 	 * waits. */

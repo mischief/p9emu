@@ -951,15 +951,12 @@ resetscreenimage(void)
 	initscreenimage();
 }
 
-static Chan*
-drawattach(char *spec)
+/* Make the draw state and screen image of curterm, if it has none. */
+static void
+drawready(void)
 {
-	Chan *c;
-	Term *t;
-
-	t = termattach();
 	dlock();
-	if(t->draw == nil && (t->draw = mallocz(sizeof(Drawstate), 1)) == nil){
+	if(curterm->draw == nil && (curterm->draw = mallocz(sizeof(Drawstate), 1)) == nil){
 		dunlock();
 		error(Enomem);
 	}
@@ -968,9 +965,52 @@ drawattach(char *spec)
 		error("no frame buffer");
 	}
 	dunlock();
-	c = devattach('i', spec);
-	c->dev = t->id;
-	return c;
+}
+
+/* The tree of #i before its session has a window: winname and draw/new. */
+static int
+lazygen(Chan *c, char*, Dirtab*, int, int s, Dir *dp)
+{
+	Qid q;
+
+	q.vers = 0;
+	if(s == DEVDOTDOT){
+		mkqid(&q, Qtopdir, 0, QTDIR);
+		devdir(c, q, "#i", 0, eve, 0500, dp);
+		return 1;
+	}
+	switch(QID(c->qid)){
+	case Qtopdir:
+		if(s == 0){
+			mkqid(&q, Q2nd, 0, QTDIR);
+			devdir(c, q, "draw", 0, eve, 0555, dp);
+			return 1;
+		}
+		if(s == 1){
+			mkqid(&q, Qwinname, 0, QTFILE);
+			devdir(c, q, "winname", 0, eve, 0444, dp);
+			return 1;
+		}
+		return -1;
+	case Q2nd:
+		if(s == 0){
+			mkqid(&q, Qnew, 0, QTFILE);
+			devdir(c, q, "new", 0, eve, 0666, dp);
+			return 1;
+		}
+		return -1;
+	}
+	return -1;
+}
+
+/*
+ * The chan takes its Term when a program opens a file, so that a bind of
+ * #i at boot opens no window.
+ */
+static Chan*
+drawattach(char *spec)
+{
+	return devattach('i', spec);
 }
 
 /* Free the draw state of curterm, which has no clients. Hold drawlock. */
@@ -993,16 +1033,24 @@ drawfree(void)
 static Walkqid*
 drawwalk(Chan *c, Chan *nc, char **name, int nname)
 {
-	useterm(c);
-	if(DS->screenimage == nil)
-		error("no frame buffer");
-	return devwalk(c, nc, name, nname, 0, 0, drawgen);
+	Walkqid *wq;
+	Term *t;
+
+	if((t = termfor(c, 0)) == nil)
+		return devwalk(c, nc, name, nname, 0, 0, lazygen);
+	drawready();
+	wq = devwalk(c, nc, name, nname, 0, 0, drawgen);
+	if(wq != nil && wq->clone != nil)
+		wq->clone->dev = t->id;
+	return wq;
 }
 
 static int
 drawstat(Chan *c, uchar *db, int n)
 {
-	useterm(c);
+	if(termfor(c, 0) == nil)
+		return devstat(c, db, n, 0, 0, lazygen);
+	drawready();
 	return devstat(c, db, n, 0, 0, drawgen);
 }
 
@@ -1012,8 +1060,13 @@ drawopen(Chan *c, int omode)
 	Client *cl;
 	DName *dn;
 	DImage *di;
+	Term *t;
 
-	useterm(c);
+	/* A directory needs no window; a file makes one. */
+	if((t = termfor(c, (c->qid.type & QTDIR) == 0)) == nil)
+		return devopen(c, omode, 0, 0, lazygen);
+	drawready();
+	c->dev = t->id;
 	if(c->qid.type & QTDIR){
 		c = devopen(c, omode, 0, 0, drawgen);
 		c->iounit = IOUNIT;
@@ -1136,7 +1189,7 @@ drawread(Chan *c, void *a, long n, vlong off)
 	int index, m;
 	ulong red, green, blue;
 
-	useterm(c);	Client *cl;
+	Client *cl;
 	uchar *p;
 	Refresh *r;
 	DImage *di;
@@ -1144,6 +1197,13 @@ drawread(Chan *c, void *a, long n, vlong off)
 	ulong offset = off;
 	char buf[16];
 
+	if((c->qid.type & QTDIR) && c->dev == 0){
+		if(termfor(c, 0) == nil)
+			return devdirread(c, a, n, 0, 0, lazygen);
+		drawready();
+		return devdirread(c, a, n, 0, 0, drawgen);
+	}
+	useterm(c);
 	if(c->qid.type & QTDIR)
 		return devdirread(c, a, n, 0, 0, drawgen);
 	if(QID(c->qid) == Qwinname)

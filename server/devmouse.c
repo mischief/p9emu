@@ -76,37 +76,38 @@ mouseinit(void)
 {
 }
 
+/* As drawattach: the chan takes its Term when a program opens a file. */
 static Chan*
 mouseattach(char *spec)
 {
-	Chan *c;
-	Term *t;
-
-	t = termattach();
-	setcursor();
-	c = devattach('m', spec);
-	c->dev = t->id;
-	return c;
+	return devattach('m', spec);
 }
 
+/* The directory is the same for each Term. */
 static Walkqid*
 mousewalk(Chan *c, Chan *nc, char **name, int nname)
 {
-	useterm(c);
 	return devwalk(c, nc, name, nname, mousedir, NMOUSE, devgen);
 }
 
 static int
 mousestat(Chan *c, uchar *db, int n)
 {
-	useterm(c);
 	return devstat(c, db, n, mousedir, NMOUSE, devgen);
 }
 
 static Chan*
 mouseopen(Chan *c, int omode)
 {
-	useterm(c);
+	Term *t;
+
+	if(c->qid.path != Qdir){
+		t = termfor(c, 1);
+		if(c->dev == 0){
+			c->dev = t->id;
+			setcursor();
+		}
+	}
 	switch((long)c->qid.path){
 	case Qdir:
 		if(omode != OREAD)
@@ -148,12 +149,12 @@ mouseread(Chan *c, void *va, long n, vlong offset)
 	Mousestate m;
 	uchar *p;
 	int b;
-	
+
+	if(c->qid.path == Qdir)
+		return devdirread(c, va, n, mousedir, NMOUSE, devgen);
 	useterm(c);
 	p = va;
 	switch((long)c->qid.path){
-	case Qdir:
-		return devdirread(c, va, n, mousedir, NMOUSE, devgen);
 
 	case Qcursor:
 		if(offset != 0)

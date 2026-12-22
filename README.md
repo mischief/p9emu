@@ -70,7 +70,8 @@ Your Plan 9 user name is your Linux user name. The first
 ## Run
 
 ```sh
-p9emu rc                  # an rc shell
+p9emu                     # an interactive rc in $home
+p9emu rc                  # rc, interactive on a terminal
 p9emu -b terminal         # boot a terminal: termrc, then rio
 p9emu -b cpu              # boot a cpu server: cpurc, then rc
 p9emu -k                  # stop the server
@@ -79,14 +80,14 @@ p9emu -k                  # stop the server
 The full usage:
 
 ```
-p9emu [-t] [-s socket] program [arg ...]
+p9emu [-t] [-s socket] [program [arg ...]]
 p9emu [-t] [-s socket] -b terminal|cpu [arg ...]
 p9emu [-s socket] -k
 p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-S srvdir] [-s socket]
 ```
 
 - `program` is a path in the Plan 9 namespace. A name without a
-  slash is in `/bin`.
+  slash is in `/bin`. Without a program, p9emu runs `rc -i` in `$home`.
 - `-b` boots as 9front does for `service=terminal` or `service=cpu`.
 - `-t` writes each system call and its result to standard error.
 - `-k` stops the server.
@@ -117,7 +118,12 @@ session gets one SDL window when a process first opens `#i` (draw),
 - `p9emu -b terminal` opens a window with rio. Programs in rio draw in
   rio.
 - A program that you run alone draws in its own window, and reads the
-  keys of that window from `/dev/cons`:
+  keys of that window from `/dev/cons`. If the server has a display
+  (`DISPLAY`, `WAYLAND_DISPLAY` or `SDL_VIDEODRIVER`), it binds `#i` and
+  `#m` in `/dev` at boot, as 9front's screenrc does, so
+  `p9emu games/catclock` opens a window. The window opens when a
+  program opens a file of `#i` or `#m`, not at the bind. With the
+  devices bound by hand:
 
   ```sh
   p9emu rc -c "bind -a '#i' /dev; bind -a '#m' /dev; bind -a '#b' /dev; exec acme"
