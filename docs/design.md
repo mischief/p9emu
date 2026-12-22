@@ -97,6 +97,13 @@ screen, or send it a request as an SDL user event. `#b/kbd` gives key
 events, as 9front's `#b`, so 9front's kbdfs makes `/dev/kbd` and
 `/dev/cons` for rio.
 
+`#A` is 9front's audio device on SDL2 audio. Each session has its own,
+as each machine has one card: one reader and one writer at a time, and
+the host mixes the sessions. A write returns when at most `delay`
+samples are queued, as 9front's hda driver does. `master` scales the
+samples. A server without a host audio device has no `#A`, so in a cpu
+session from drawterm, `/dev/audio` is drawterm's from `/mnt/term/dev`.
+
 The root file tree is a host directory with the 9front layout, for
 example a copy of the 9front ISO or a directory such as
 `~/.local/share/p9emu/root`.

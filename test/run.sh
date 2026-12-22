@@ -109,6 +109,38 @@ bootfile)
 	kill $cpid
 	[ "$out" = "bar baz/cpu/1" ] || { echo "got '$out'"; cat "$tmp/c.log"; exit 1; }
 	;;
+audio)
+	# #A on SDL's disk driver: the bytes, the volume and the write delay.
+	cp "$(dirname "$0")/p9/audio.c" "$tmp/audio.c" || exit 1
+	run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c audio.c && ${O}l -o audio audio.$O" || exit 1
+	head -c 8192 /dev/zero | tr '\000' '\063' > "$tmp/in.raw"
+	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILE="$tmp/out.raw" \
+		SDL_DISKAUDIOFILEIN="$tmp/in.raw" "$srv" -r "$root" -s "$tmp/a.sock" > "$tmp/a.log" 2>&1 &
+	apid=$!
+	i=0
+	while [ ! -S "$tmp/a.sock" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
+	out=$("$emu" -s "$tmp/a.sock" "$bin/rc" -c "bind -a '#A' /dev && /mnt/term$tmp/audio")
+	kill $apid
+	wait $apid
+	exp="master 100 100
+bad 1
+busy 1
+timed 1
+read 4096 1"
+	[ "$out" = "$exp" ] || { echo "$out"; cat "$tmp/a.log"; exit 1; }
+	# Full volume, then half: 0x2222 and 0x1111 samples.
+	full=$(tr -cd '\042' < "$tmp/out.raw" | wc -c)
+	half=$(tr -cd '\021' < "$tmp/out.raw" | wc -c)
+	[ "$full $half" = "88200 17640" ] || { echo "full $full half $half"; exit 1; }
+	# Without a host audio device there is no #A, as on a 9front cpu server.
+	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=nosuch "$srv" -r "$root" -s "$tmp/b.sock" > "$tmp/b.log" 2>&1 &
+	bpid=$!
+	i=0
+	while [ ! -S "$tmp/b.sock" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
+	out=$("$emu" -s "$tmp/b.sock" "$bin/rc" -c "bind -a '#A' /dev >[2=1]")
+	kill $bpid
+	case $out in *'no free devices'*) ;; *) echo "got '$out'"; exit 1 ;; esac
+	;;
 bootns)
 	# "bootns" in a ctl file sets the namespace and env of later clients.
 	SDL_VIDEODRIVER=dummy "$srv" -r "$root" -s "$tmp/n.sock" > "$tmp/n.log" 2>&1 &

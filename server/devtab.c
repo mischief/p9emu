@@ -24,6 +24,7 @@ extern Dev sddevtab;
 extern Dev drawdevtab;
 extern Dev mousedevtab;
 extern Dev kbddevtab;
+extern Dev audiodevtab;
 
 Dev *devtab[] = {
 	&rootdevtab,
@@ -44,5 +45,6 @@ Dev *devtab[] = {
 	&drawdevtab,
 	&mousedevtab,
 	&kbddevtab,
+	&audiodevtab,
 	0,
 };

@@ -255,6 +255,8 @@ int		nrand(int);
 ulong		msize(void*);
 void		kprocdetach(void);
 void		closesession(Session*);
+void		audiofree(Audio*);
+int		sdlinit(unsigned int);
 void		killterm(struct Term*);
 void		killsession(Session*);
 void		ksetenv(char*, char*, int);

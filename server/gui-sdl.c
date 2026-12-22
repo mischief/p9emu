@@ -42,6 +42,23 @@ static struct {
 	char	*clip;		/* text to write, or text read */
 } sdl;
 
+static pthread_mutex_t initlk = PTHREAD_MUTEX_INITIALIZER;
+
+/* SDL_InitSubSystem is not thread-safe: video and audio start on other threads. */
+int
+sdlinit(Uint32 flags)
+{
+	int r;
+
+	pthread_mutex_lock(&initlk);
+	/* The server keeps its own SIGINT and SIGTERM. */
+	SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+	SDL_SetHint(SDL_HINT_APP_NAME, "p9emu");
+	r = SDL_InitSubSystem(flags);
+	pthread_mutex_unlock(&initlk);
+	return r;
+}
+
 static void
 request(int code, Term *t)
 {
@@ -475,9 +492,7 @@ sdlproc(void *a)
 
 	USED(a);
 	kprocdetach();
-	/* The server keeps its own SIGINT and SIGTERM. */
-	SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
-	if(SDL_Init(SDL_INIT_VIDEO) < 0 || (sdl.evtype = SDL_RegisterEvents(1)) == (Uint32)-1){
+	if(sdlinit(SDL_INIT_VIDEO) < 0 || (sdl.evtype = SDL_RegisterEvents(1)) == (Uint32)-1){
 		print("p9emu-server: no screen: %s\n", SDL_GetError());
 		sdl.started = -1;
 		wakeup(&sdl.startr);

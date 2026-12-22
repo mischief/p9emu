@@ -185,6 +185,7 @@ The server has these devices:
 | `#¤` | capabilities, so that a server can change user |
 | `#M`, `#L` | mount driver; host fds |
 | `#i`, `#m`, `#b` | draw, mouse and keyboard, on an SDL2 window |
+| `#A` | audio, on SDL2 audio; absent without a host audio device |
 | `#S` | empty |
 
 The server posts the root as `/srv/boot`, so `auth/newns` makes the

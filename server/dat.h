@@ -30,6 +30,7 @@ typedef struct Pgrps	Pgrps;
 typedef struct Pgrp	Pgrp;
 typedef struct Proc	Proc;
 typedef struct Session	Session;
+typedef struct Audio	Audio;
 typedef struct Cons	Cons;
 typedef struct Queue	Queue;
 typedef struct Ref	Ref;
@@ -332,6 +333,7 @@ struct Session
 	Ref;
 	QLock;
 	struct Term	*term;		/* window of #i, #m and #b */
+	struct Audio	*audio;		/* #A */
 	int	dying;		/* killsession ran: new children end too */
 };
 

@@ -160,5 +160,6 @@ closesession(Session *s)
 		return;
 	if((t = s->term) != nil && decref(t) == 0)
 		termcheck(t);
+	audiofree(s->audio);
 	free(s);
 }
