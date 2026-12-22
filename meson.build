@@ -60,6 +60,13 @@ endforeach
 
 p9emu_inc = include_directories('.')
 
+# The Plan 9 name of the host CPU: the client runs only its binaries.
+p9_cputypes = {'x86_64': 'amd64', 'aarch64': 'arm64'}
+if host_machine.cpu_family() not in p9_cputypes
+  error('p9emu runs on x86_64 and aarch64 only')
+endif
+p9_cputype = p9_cputypes[host_machine.cpu_family()]
+
 subdir('third_party/drawterm')
 subdir('lib')
 subdir('rc')

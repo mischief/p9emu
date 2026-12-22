@@ -15,6 +15,7 @@
 #include <ucontext.h>
 #include <unistd.h>
 
+#include "lib/arch.h"
 #include "lib/p9emu.h"
 #include "lib/wire.h"
 #include "banned.h"
@@ -119,32 +120,6 @@ unmap_image(struct p9emu_proc *p)
 	p->mem_fd = -1;
 }
 
-/* Registers as execregs and procsetup leave them: Tos in AX, a clean FPU. */
-static void
-set_regs(ucontext_t *uc, uint64_t entry, uint64_t sp, uint64_t tos)
-{
-	static const int zero[] = {
-	    REG_R8,  REG_R9,  REG_R10, REG_R11, REG_R12, REG_R13, REG_R14,
-	    REG_R15, REG_RDI, REG_RSI, REG_RBP, REG_RBX, REG_RDX, REG_RCX,
-	};
-	greg_t *g = uc->uc_mcontext.gregs;
-
-	for (size_t i = 0; i < sizeof(zero) / sizeof(zero[0]); i++)
-		g[zero[i]] = 0;
-	g[REG_RAX] = (greg_t)tos;
-	g[REG_RSP] = (greg_t)sp;
-	g[REG_RIP] = (greg_t)entry;
-	g[REG_EFL] = 0x202;
-	struct _libc_fpstate *fp = uc->uc_mcontext.fpregs;
-	if (fp != NULL) {
-		const uint32_t mask = fp->mxcr_mask;
-		memset(fp, 0, sizeof(*fp));
-		fp->cwd = 0x37f;
-		fp->mxcsr = 0x1f80;
-		fp->mxcr_mask = mask;
-	}
-}
-
 /* After the old image is gone, a failure ends the process. */
 static _Noreturn void
 load_fail(struct p9emu_proc *p, const char *what, int r)
@@ -192,7 +167,7 @@ exec_here(struct p9emu_proc *p, int fd, const struct p9emu_aout *a,
 	p9emu_title_set(argv);
 	free(argv);
 	p9emu_trap_enable(p);
-	set_regs(p->uc, l->entry, sp, tos);
+	arch_exec_regs(p->uc, l->entry, sp, tos);
 	p->regs_set = 1;
 	return 0;
 }

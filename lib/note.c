@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: ISC
 /*
  * Plan 9 notes. The client keeps the queue and calls the notify handler
- * with the frame of 9front's amd64 notify. On the note socket, the server
+ * with the frame of 9front's notify. On the note socket, the server
  * sends notes and the client asks it to interrupt a request.
  */
 #include <errno.h>
@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "include/fileio.h"
+#include "lib/arch.h"
 #include "lib/p9emu.h"
 #include "lib/sock.h"
 #include "lib/wire.h"
@@ -26,28 +27,13 @@
 
 enum { NCONT = 0, NDFLT = 1, NSAVE = 2, NRSTR = 3 };
 
-/* amd64 Ureg, from /amd64/include/ureg.h. */
-struct p9_ureg {
-	uint64_t ax, bx, cx, dx, si, di, bp;
-	uint64_t r8, r9, r10, r11, r12, r13, r14, r15;
-	uint16_t ds, es, fs, gs;
-	uint64_t type, error, pc, cs, flags, sp, ss;
-};
-_Static_assert(sizeof(struct p9_ureg) == 184, "Ureg size");
-
-/* Bits of RFLAGS that the user can change: CF PF AF ZF SF TF DF OF. */
-#define USERFLAGS UINT64_C(0xdd5)
-
 /* The signal handlers have no other way to reach the process. */
 static struct p9emu_proc *np;
-
-/* FPU state at the note, restored by noted. Notes do not nest. */
-static struct _libc_fpstate note_fp;
 
 static int
 in_plan9(const struct p9emu_proc *p, const ucontext_t *uc)
 {
-	const uint64_t pc = (uint64_t)uc->uc_mcontext.gregs[REG_RIP];
+	const uint64_t pc = arch_pc(uc);
 
 	return pc >= P9_UTZERO && pc < p->text_end;
 }
@@ -160,58 +146,6 @@ p9emu_note_drain(struct p9emu_proc *p)
 	}
 }
 
-static void
-to_ureg(const ucontext_t *uc, struct p9_ureg *u)
-{
-	const greg_t *g = uc->uc_mcontext.gregs;
-
-	memset(u, 0, sizeof(*u));
-	u->ax = (uint64_t)g[REG_RAX];
-	u->bx = (uint64_t)g[REG_RBX];
-	u->cx = (uint64_t)g[REG_RCX];
-	u->dx = (uint64_t)g[REG_RDX];
-	u->si = (uint64_t)g[REG_RSI];
-	u->di = (uint64_t)g[REG_RDI];
-	u->bp = (uint64_t)g[REG_RBP];
-	u->r8 = (uint64_t)g[REG_R8];
-	u->r9 = (uint64_t)g[REG_R9];
-	u->r10 = (uint64_t)g[REG_R10];
-	u->r11 = (uint64_t)g[REG_R11];
-	u->r12 = (uint64_t)g[REG_R12];
-	u->r13 = (uint64_t)g[REG_R13];
-	u->r14 = (uint64_t)g[REG_R14];
-	u->r15 = (uint64_t)g[REG_R15];
-	u->pc = (uint64_t)g[REG_RIP];
-	u->flags = (uint64_t)g[REG_EFL];
-	u->sp = (uint64_t)g[REG_RSP];
-}
-
-static void
-from_ureg(ucontext_t *uc, const struct p9_ureg *u)
-{
-	greg_t *g = uc->uc_mcontext.gregs;
-
-	g[REG_RAX] = (greg_t)u->ax;
-	g[REG_RBX] = (greg_t)u->bx;
-	g[REG_RCX] = (greg_t)u->cx;
-	g[REG_RDX] = (greg_t)u->dx;
-	g[REG_RSI] = (greg_t)u->si;
-	g[REG_RDI] = (greg_t)u->di;
-	g[REG_RBP] = (greg_t)u->bp;
-	g[REG_R8] = (greg_t)u->r8;
-	g[REG_R9] = (greg_t)u->r9;
-	g[REG_R10] = (greg_t)u->r10;
-	g[REG_R11] = (greg_t)u->r11;
-	g[REG_R12] = (greg_t)u->r12;
-	g[REG_R13] = (greg_t)u->r13;
-	g[REG_R14] = (greg_t)u->r14;
-	g[REG_R15] = (greg_t)u->r15;
-	g[REG_RIP] = (greg_t)u->pc;
-	g[REG_RSP] = (greg_t)u->sp;
-	g[REG_EFL] = (greg_t)(((uint64_t)g[REG_EFL] & ~USERFLAGS) |
-	                      (u->flags & USERFLAGS));
-}
-
 /*
  * Call the notify handler for the first note, as 9front's donotify does.
  * The caller blocks the async note signals.
@@ -225,20 +159,22 @@ p9emu_note_deliver(struct p9emu_proc *p, void *ctx)
 	if (p->nnote == 0 || p->notified)
 		return;
 	memcpy(msg, p->note[0], sizeof(msg));
-	add_pc(msg, (uint64_t)uc->uc_mcontext.gregs[REG_RIP]);
+	add_pc(msg, arch_pc(uc));
 	p->nnote--;
 	memmove(p->note[0], p->note[1], (size_t)p->nnote * P9_ERRMAX);
 	(void)strlcpy(p->lastnote, msg, sizeof(p->lastnote));
 	if (p->notify == 0)
 		p9emu_exits(p, msg);
 
-	struct p9_ureg u;
-	to_ureg(uc, &u);
-	uint64_t sp = u.sp - 256 - sizeof(u);
-	if (sp < P9_STKTOP - P9_STKSIZE + 4096 && u.sp > P9_STKTOP - P9_STKSIZE)
+	uint8_t u[P9_UREG_MAX];
+	const uint64_t usp = arch_sp(uc);
+	arch_to_ureg(uc, u);
+	/* 16-byte aligned: Linux checks the sp alignment of arm64 code. */
+	uint64_t sp = (usp - 256 - p9_ureg_size) & ~UINT64_C(15);
+	if (sp < P9_STKTOP - P9_STKSIZE + 4096 && usp > P9_STKTOP - P9_STKSIZE)
 		p9emu_exits(p, msg);
 	const uint64_t nureg = sp;
-	memcpy((void *)nureg, &u, sizeof(u));
+	memcpy((void *)nureg, u, p9_ureg_size);
 	memcpy((void *)(nureg - 8), &p->noteureg, 8);
 	p->noteureg = nureg;
 	sp -= 8 + P9_ERRMAX;
@@ -246,13 +182,8 @@ p9emu_note_deliver(struct p9emu_proc *p, void *ctx)
 	sp -= 3 * 8;
 	const uint64_t args[3] = {0, nureg, sp + 3 * 8};
 	memcpy((void *)sp, args, sizeof(args));
-	if (uc->uc_mcontext.fpregs != NULL)
-		note_fp = *uc->uc_mcontext.fpregs;
-
-	greg_t *g = uc->uc_mcontext.gregs;
-	g[REG_RSP] = (greg_t)sp;
-	g[REG_RIP] = (greg_t)p->notify;
-	g[REG_RBP] = (greg_t)nureg;
+	arch_fp_save(uc);
+	arch_call(uc, p->notify, sp, nureg);
 	p->notified = 1;
 }
 
@@ -261,7 +192,7 @@ int64_t
 p9emu_noted(struct p9emu_proc *p, void *ctx, int32_t arg)
 {
 	ucontext_t *uc = ctx;
-	struct p9_ureg u;
+	uint8_t u[P9_UREG_MAX];
 
 	if (!p->notified && arg != NRSTR) {
 		(void)strlcpy(p->err, "bad arg in system call", sizeof(p->err));
@@ -270,28 +201,25 @@ p9emu_noted(struct p9emu_proc *p, void *ctx, int32_t arg)
 	const uint64_t nureg = p->noteureg;
 	if (nureg == 0)
 		p9emu_exits(p, "Suicide");
-	memcpy(&u, (const void *)nureg, sizeof(u));
+	memcpy(u, (const void *)nureg, p9_ureg_size);
 	switch (arg) {
 	case NCONT:
 	case NRSTR:
 		memcpy(&p->noteureg, (const void *)(nureg - 8), 8);
-		from_ureg(uc, &u);
+		arch_from_ureg(uc, u);
 		break;
 	case NSAVE: {
-		from_ureg(uc, &u);
+		arch_from_ureg(uc, u);
 		const uint64_t sp = nureg - 4 * 8 - P9_ERRMAX;
 		const uint64_t args[2] = {0, nureg};
 		memcpy((void *)sp, args, sizeof(args));
-		greg_t *g = uc->uc_mcontext.gregs;
-		g[REG_RSP] = (greg_t)sp;
-		g[REG_RBP] = (greg_t)nureg;
+		arch_set_arg_sp(uc, nureg, sp);
 		break;
 	}
 	default:
 		p9emu_exits(p, p->lastnote);
 	}
-	if (uc->uc_mcontext.fpregs != NULL)
-		*uc->uc_mcontext.fpregs = note_fp;
+	arch_fp_restore(uc);
 	p->notified = 0;
 	p->regs_set = 1;
 	p9emu_note_deliver(p, uc);
@@ -387,7 +315,7 @@ on_fault(int sig, siginfo_t *si, void *ctx)
 	if (what != NULL) {
 		n = strlcpy(msg, what, sizeof(msg));
 	} else {
-		const int wr = (uc->uc_mcontext.gregs[REG_ERR] & 2) != 0;
+		const int wr = arch_fault_write(uc);
 		n = strlcpy(msg,
 		            wr ? "sys: trap: fault write addr="
 		               : "sys: trap: fault read addr=",
@@ -396,7 +324,7 @@ on_fault(int sig, siginfo_t *si, void *ctx)
 	}
 	msg[n] = '\0';
 	if (p->notify == 0 || p->notified) {
-		add_pc(msg, (uint64_t)uc->uc_mcontext.gregs[REG_RIP]);
+		add_pc(msg, arch_pc(uc));
 		char buf[P9_ERRMAX + 32];
 		(void)snprintf(buf, sizeof(buf), "%u: suicide: %s\n", p->pid,
 		               msg);

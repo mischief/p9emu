@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: ISC
 /*
- * Run Plan 9 code natively and catch its syscalls with Linux syscall user
- * dispatch. Only syscalls from the Plan 9 text raise SIGSYS. Syscalls from
- * the emulator, the handler and the signal return go to Linux as usual.
+ * Run Plan 9 code natively and catch its syscalls. Only syscalls from the
+ * Plan 9 text raise SIGSYS (see arch_trap_enable). Syscalls from the
+ * emulator, the handler and the signal return go to Linux as usual.
  */
 #include <errno.h>
 #include <signal.h>
@@ -17,12 +17,9 @@
 #include <unistd.h>
 
 #include "include/fileio.h"
+#include "lib/arch.h"
 #include "lib/p9emu.h"
 #include "banned.h"
-
-#ifndef SYS_USER_DISPATCH
-#define SYS_USER_DISPATCH 2
-#endif
 
 #define SIGSTK_SIZE (256u * 1024u)
 #define NARG 6u
@@ -44,8 +41,6 @@ die(const char *msg)
 }
 
 /*
- * The Plan 9 stubs put the syscall number in BP (RARG), store the first
- * argument at 8(SP), and leave the rest above it. The result goes in AX.
  * SIGSYS only interrupts Plan 9 code, never libc, so the handler can call
  * malloc and stdio-free libc functions.
  */
@@ -53,20 +48,19 @@ static void
 on_sigsys(int sig, siginfo_t *si, void *ctx)
 {
 	ucontext_t *uc = ctx;
-	greg_t *g = uc->uc_mcontext.gregs;
 	uint64_t arg[NARG];
 
 	(void)sig;
-	if (si->si_code != SYS_USER_DISPATCH)
-		die("SIGSYS not from syscall user dispatch");
-	memcpy(arg, (const void *)(uintptr_t)(g[REG_RSP] + 8), sizeof(arg));
+	if (!arch_is_trap(si))
+		die("SIGSYS not from the syscall trap");
+	arch_sysargs(uc, arg, NARG);
 	cur->uc = uc;
-	const int64_t r = p9emu_syscall(cur, (uint64_t)g[REG_RBP], arg);
+	const int64_t r = p9emu_syscall(cur, arch_sysnum(uc), arg);
 	cur->uc = NULL;
 	if (cur->regs_set)
 		cur->regs_set = 0;
 	else
-		g[REG_RAX] = (greg_t)r;
+		arch_set_ret(uc, (uint64_t)r);
 	p9emu_note_block();
 	p9emu_note_deliver(cur, uc);
 }
@@ -92,15 +86,14 @@ setup_signal(void)
 		die("sigaction SIGSYS failed");
 }
 
-/* Linux clears syscall user dispatch on fork and exec: a child calls this
- * again. */
+/* A forked child and a new image call this again. */
 void
 p9emu_trap_enable(struct p9emu_proc *p)
 {
-	if (prctl(PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_INCLUSIVE_ON,
-	          P9_UTZERO, p->text_end - P9_UTZERO, 0) < 0)
-		die("PR_SET_SYSCALL_USER_DISPATCH failed: needs Linux 6.17 or "
-		    "later");
+	const char *err = arch_trap_enable(p);
+
+	if (err != NULL)
+		die(err);
 }
 
 _Noreturn void
@@ -110,15 +103,5 @@ p9emu_run(struct p9emu_proc *p, uint64_t entry, uint64_t sp, uint64_t tos)
 	setup_signal();
 	p9emu_note_init(p);
 	p9emu_trap_enable(p);
-
-	/* execregs: Tos in AX, argc at sp, and R14 and R15 zero. */
-	__asm__ volatile("mov %%rsi, %%rsp\n\t"
-	                 "xor %%ebp, %%ebp\n\t"
-	                 "xor %%r14d, %%r14d\n\t"
-	                 "xor %%r15d, %%r15d\n\t"
-	                 "jmp *%%rdi"
-	                 :
-	                 : "D"(entry), "S"(sp), "a"(tos)
-	                 : "memory");
-	__builtin_unreachable();
+	arch_jump(entry, sp, tos);
 }
