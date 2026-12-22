@@ -119,6 +119,11 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 	nc->wired = c->wired;
 	nc->noswap = c->noswap;
 	nc->privatemem = c->privatemem;
+	if(c->text != nil){
+		incref(c->text);
+		nc->text = c->text;
+	}
+	memmove(nc->hdr, c->hdr, sizeof nc->hdr);
 	if(up->args != nil)
 		p->args = strdup(up->args);
 	p->time[TReal] = msnow();
@@ -147,6 +152,7 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 vlong
 execopen(char *name, uchar *buf, int *ret_fd)
 {
+	Conn *cn = up->arg;
 	Chan *volatile c;
 	volatile int fd;
 	vlong off;
@@ -165,17 +171,23 @@ execopen(char *name, uchar *buf, int *ret_fd)
 	fd = p9emu_memfd("p9emu-exec");
 	if(fd < 0)
 		error(Enovmem);
+	memset(cn->nhdr, 0, sizeof cn->nhdr);
 	for(off = 0;; off += n){
 		n = devtab[c->type]->read(c, buf, Execio, off);
 		if(n <= 0)
 			break;
+		if(off == 0)
+			memmove(cn->nhdr, buf, n < sizeof cn->nhdr ? n : sizeof cn->nhdr);
 		if(off + n > Maxexec)
 			error(Etoobig);
 		if(p9emu_fd_write_all(fd, buf, n) < 0)
 			error(Eio);
 	}
 	poperror();
-	cclose(c);
+	/* Keep the image for /proc/n/text, as 9front's text segment does. */
+	if(cn->ntext != nil)
+		cclose(cn->ntext);
+	cn->ntext = c;
 	*ret_fd = fd;
 	return 0;
 }
@@ -210,8 +222,11 @@ execcommit(Conn *c, char *name, char *args, char *e)
 	/* As 9front's sysexec: hang stops the new image before it runs. */
 	c->privatemem = 0;
 	c->noswap = 0;
-	if(c->hang)
+	if(c->hang){
 		c->procctl = PCstop;
+		ctlsend(c, "stop");
+	}
+	settext(c);
 	f = up->fgrp;
 	for(i = 0; i <= f->maxfd; i++){
 		ch = f->fd[i];

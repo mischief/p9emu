@@ -272,9 +272,6 @@ postnote(Proc *p, int dolock, char *msg, int flag)
 		r = send(c->notefd, buf, strlen(buf), MSG_DONTWAIT|MSG_NOSIGNAL) >= 0;
 		if(r)
 			c->notesent = 1;
-		/* startstop: the process stops at its next note. */
-		if(r && c->procctl == PCtrace && !c->insyscall)
-			ctlsendlocked(c, "stop");
 		if(r && p != _tryproc() && c->insyscall)
 			interrupt(c);
 	}else if(c->nearly < nelem(c->early)){

@@ -55,15 +55,34 @@ before it runs. On the socket:
 - The server sends a note as a string, from `postnote`. The client gets
   SIGIO, or reads the socket after its next reply.
 - The server sends a ctl message from `/proc/n/ctl` as a string that
-  starts with `P9EMU_WIRE_NOTECTL`: `stop`, `stopsys`, `nice n` or
-  `cpu n`. The client sets its host priority or CPU itself. For `stop`,
-  it sends STOP (1004) between syscalls, and the server holds the reply
-  until `start`. For `stopsys` (from `startsyscall`), it sends STOP at
-  its next syscall.
+  starts with `P9EMU_WIRE_NOTECTL`: `stop`, `stopsys`, `stopnote`,
+  `nice n` or `cpu n`. The client sets its host priority or CPU itself.
+  For `stop`, it sends STOP (1004) between syscalls, and the server
+  holds the reply until `start`. For `stopsys` (from `startsyscall`), it
+  sends STOP at its next syscall. For `stopnote` (from `startstop`), it
+  sends STOP before it delivers its next note.
 - The client sends `struct p9emu_wire_intr` with the seq of the request
   that a note signal interrupted. If the server still runs that request,
   it sets `notepending` and wakes the process, as 9front's `postnote`
   does.
+
+## Debugging
+
+acid reads `/proc/n/text`, `segment`, `mem`, `regs` and `fpregs`.
+
+- NOTEFD, and HOSTPID (1005) from a fork child, give the Linux pid in
+  a[0]. The server reads and writes Plan 9 memory through
+  `/proc/<pid>/mem`. The client lets it with `PR_SET_PTRACER`, for Yama.
+- At each syscall the client copies its registers, as a Ureg, to an
+  address in its own memory: a[1] of NOTEFD and HOSTPID, with the size
+  in a[2]. `/proc/n/regs` of a process that is not stopped reads them,
+  as 9front reads `dbgreg`.
+- STOP carries the Ureg, then the FP state in the layout of 9front's
+  FPsave: a[0] and a[1] are their sizes. `regs` and `fpregs` of a
+  stopped process are this copy. If a debugger wrote them, the reply has
+  ret 1 and the new copy, and the client loads it.
+- `/proc/n/text` opens the image that exec read, and `segment` lists the
+  stack, text, data and bss of the a.out header and the Linux maps.
 
 A request has the flag FNOTE when the client has a note to deliver. The
 server then sets `notepending` before it runs the request.

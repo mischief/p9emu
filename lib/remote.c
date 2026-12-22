@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "include/useful.h"
+#include "lib/arch.h"
 #include "lib/p9emu.h"
 #include "lib/p9sys.h"
 #include "lib/sock.h"
@@ -43,6 +44,7 @@ p9emu_remote_connect(struct p9emu_proc *p, const char *path)
 		return r;
 	}
 	p->srv_fd = fd;
+	p->srv_pid = p9emu_sock_peer_pid(fd);
 	p->pid = (uint32_t)rp.ret;
 	return 0;
 }
@@ -91,15 +93,40 @@ p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 	return r;
 }
 
-/* The ctl message stop: wait in the server until start. */
+/*
+ * Wait in the server until start. The server keeps the registers for
+ * /proc/n/regs and fpregs, and returns them if a debugger changed them.
+ */
 void
-p9emu_stop_check(struct p9emu_proc *p)
+p9emu_stop(struct p9emu_proc *p, void *ctx)
 {
+	ucontext_t *uc = ctx;
+	uint8_t regs[P9_UREG_MAX + P9_FPREGS_MAX];
+	size_t n = 0;
+
+	arch_to_ureg(uc, regs);
+	const size_t fp = arch_fpregs_get(uc, regs + p9_ureg_size);
+	const uint64_t a[P9EMU_WIRE_NARG] = {p9_ureg_size, fp};
+	if (p9emu_remote_call(p, P9EMU_WIRE_STOP, a, regs, p9_ureg_size + fp,
+	                      NULL, 0, regs, sizeof(regs), &n) == 1 &&
+	    n == p9_ureg_size + fp) {
+		arch_from_ureg(uc, regs);
+		arch_fpregs_set(uc, regs + p9_ureg_size);
+	}
+}
+
+/* Stop if a ctl message asked for it: stop, or startsyscall at a syscall. */
+void
+p9emu_stop_check(struct p9emu_proc *p, void *ctx, int syscall)
+{
+	if (syscall && p->stop_sys) {
+		p->stop_sys = 0;
+		p->stop_req = 1;
+	}
 	if (!p->stop_req)
 		return;
 	p->stop_req = 0;
-	(void)p9emu_remote_call(p, P9EMU_WIRE_STOP, NULL, NULL, 0, NULL, 0,
-	                        NULL, 0, NULL);
+	p9emu_stop(p, ctx);
 }
 
 /* Show the name that a write to /proc/n/args gave, as ps does. */

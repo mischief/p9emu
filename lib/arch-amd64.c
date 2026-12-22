@@ -137,6 +137,34 @@ arch_set_arg_sp(ucontext_t *uc, uint64_t arg, uint64_t sp)
 	g[REG_RBP] = (greg_t)arg;
 }
 
+/* FPsave starts with the fxsave area, as the signal frame has it. */
+size_t
+arch_fpregs_get(const ucontext_t *uc, void *buf)
+{
+	memset(buf, 0, sizeof(struct _libc_fpstate));
+	if (uc->uc_mcontext.fpregs != NULL)
+		memcpy(buf, uc->uc_mcontext.fpregs,
+		       sizeof(struct _libc_fpstate));
+	return sizeof(struct _libc_fpstate);
+}
+
+void
+arch_fpregs_set(ucontext_t *uc, const void *buf)
+{
+	struct _libc_fpstate *f = uc->uc_mcontext.fpregs;
+
+	if (f == NULL)
+		return;
+	/* The reserved tail holds the kernel's xsave marker: keep it. */
+	struct _libc_fpstate keep = *f;
+	memcpy(f, buf, sizeof(*f));
+	f->mxcr_mask = keep.mxcr_mask;
+	memcpy(f->__glibc_reserved1, keep.__glibc_reserved1,
+	       sizeof(f->__glibc_reserved1));
+	const uint32_t mask = f->mxcr_mask;
+	f->mxcsr &= mask != 0 ? mask : 0xffbfu;
+}
+
 void
 arch_fp_save(const ucontext_t *uc)
 {

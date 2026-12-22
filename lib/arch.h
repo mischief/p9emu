@@ -39,6 +39,14 @@ void arch_call(ucontext_t *uc, uint64_t pc, uint64_t sp, uint64_t arg);
 /* Set the first argument register and sp, as noted's NSAVE does. */
 void arch_set_arg_sp(ucontext_t *uc, uint64_t arg, uint64_t sp);
 
+/*
+ * The FP state in the layout of 9front's FPsave, which acid reads from
+ * /proc/n/fpregs. get returns its size.
+ */
+#define P9_FPREGS_MAX 528u
+size_t arch_fpregs_get(const ucontext_t *uc, void *buf);
+void arch_fpregs_set(ucontext_t *uc, const void *buf);
+
 /* Keep the FPU state of a note, and put it back at noted. */
 void arch_fp_save(const ucontext_t *uc);
 void arch_fp_restore(ucontext_t *uc);

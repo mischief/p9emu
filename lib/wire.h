@@ -37,6 +37,13 @@
 #define P9EMU_WIRE_STOP 1004u
 
 /*
+ * For acid: a[0] is the Linux pid, a[1] the address of the Ureg that the
+ * client saves at each syscall, and a[2] its size. NOTEFD has the same
+ * arguments. A fork child that got its note socket sends this.
+ */
+#define P9EMU_WIRE_HOSTPID 1005u
+
+/*
  * First byte of a ctl message for the client on the note socket: "stop",
  * "nice n" or "cpu n". It is not a note.
  */

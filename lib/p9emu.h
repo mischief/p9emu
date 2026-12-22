@@ -68,6 +68,9 @@ struct p9emu_proc {
 	uint32_t pid; /* Plan 9 pid, from the server */
 	int sessint;  /* SIGINT ends the session: the first process of -b */
 	int srv_fd;   /* connection to the server */
+	int srv_pid;  /* the server may read this process's memory */
+	/* The Ureg at the last syscall, which the server reads for acid. */
+	uint8_t sysureg[320];
 	uint8_t *msg; /* P9EMU_WIRE_MSGMAX bytes for requests and replies */
 	int trace_fd; /* -1: no syscall trace */
 	int diag_fd;  /* host stderr of the first process, or -1 */
@@ -79,6 +82,7 @@ struct p9emu_proc {
 	int args_new;         /* the server has a new name for the title */
 	int stop_req;         /* the ctl message stop: enter the server */
 	int stop_sys;         /* startsyscall: stop at the next syscall */
+	int stop_note;        /* startstop: stop at the next note */
 	uint64_t notify;      /* handler from notify(2), or 0 */
 	int notified;         /* the handler runs */
 	uint64_t noteureg;    /* Ureg of the running handler */
@@ -160,7 +164,8 @@ int64_t p9emu_semrelease(struct p9emu_proc *p, int32_t *addr, int32_t count);
 void p9emu_title_init(void);
 void p9emu_title_set(char *const *argv);
 void p9emu_title_set_str(const char *s);
-void p9emu_stop_check(struct p9emu_proc *p);
+void p9emu_stop(struct p9emu_proc *p, void *ctx);
+void p9emu_stop_check(struct p9emu_proc *p, void *ctx, int syscall);
 
 /* exec.c */
 int64_t p9emu_exec_commit(struct p9emu_proc *p, const char *name,

@@ -10,6 +10,7 @@
 #include "error.h"
 
 #include "server.h"
+#include "lib/hostproc.h"
 
 enum {
 	Qdir,
@@ -23,6 +24,11 @@ enum {
 	Qns,
 	Qppid,
 	Qstatus,
+	Qfpregs,
+	Qmem,
+	Qregs,
+	Qsegment,
+	Qtext,
 };
 
 #define QTYPE(q)	((ulong)(q).path & 0xff)
@@ -39,6 +45,11 @@ static Dirtab procdir[] = {
 	"ns",	{Qns},	0,	0444,
 	"ppid",	{Qppid},	0,	0444,
 	"status",	{Qstatus},	0,	0444,
+	"fpregs",	{Qfpregs},	0,	0000,
+	"mem",	{Qmem},	0,	0000,
+	"regs",	{Qregs},	0,	0000,
+	"segment",	{Qsegment},	0,	0444,
+	"text",	{Qtext},	0,	0000,
 };
 
 static Lock tablk;
@@ -71,6 +82,7 @@ void
 procdel(Conn *c)
 {
 	Conn **l;
+	Chan *t, *nt;
 
 	lock(&tablk);
 	for(l = &tab; *l != nil; l = &(*l)->tabnext)
@@ -79,7 +91,32 @@ procdel(Conn *c)
 			break;
 		}
 	freedbg(c);
+	t = c->text;
+	nt = c->ntext;
+	c->text = c->ntext = nil;
 	unlock(&tablk);
+	if(t != nil)
+		cclose(t);
+	if(nt != nil)
+		cclose(nt);
+	free(c->dbgregs);
+	c->dbgregs = nil;
+}
+
+/* Exec committed: its image becomes the one of /proc/n/text. */
+void
+settext(Conn *c)
+{
+	Chan *t;
+
+	lock(&tablk);
+	t = c->text;
+	c->text = c->ntext;
+	c->ntext = nil;
+	memmove(c->hdr, c->nhdr, sizeof c->hdr);
+	unlock(&tablk);
+	if(t != nil)
+		cclose(t);
 }
 
 /* End each process of session s, as 9front's Proc_exitme does. */
@@ -189,15 +226,179 @@ procstat(Chan *c, uchar *db, int n)
 static Chan*
 procopen(Chan *c, int omode)
 {
+	Conn *pc;
+	Chan *tc;
+
 	if(QTYPE(c->qid) >= Qpdir && QTYPE(c->qid) != Qpdir){
 		lock(&tablk);
-		if(findpid(QPID(c->qid)) == nil){
+		if((pc = findpid(QPID(c->qid))) == nil){
 			unlock(&tablk);
 			error(Eprocdied);
+		}
+		switch(QTYPE(c->qid)){
+		case Qtext:
+			/* As 9front: the open gives the image file itself. */
+			if(openmode(omode) != OREAD || (tc = pc->text) == nil){
+				unlock(&tablk);
+				error(pc->text == nil ? Eprocdied : Eperm);
+			}
+			incref(tc);
+			unlock(&tablk);
+			tc->offset = 0;
+			cclose(c);
+			return tc;
+		case Qmem:
+		case Qregs:
+		case Qfpregs:
+			if(pc->privatemem){
+				unlock(&tablk);
+				error(Eperm);
+			}
+			break;
+		case Qsegment:
+			if(openmode(omode) != OREAD){
+				unlock(&tablk);
+				error(Eperm);
+			}
+			break;
 		}
 		unlock(&tablk);
 	}
 	return devopen(c, omode, nil, 0, procgen);
+}
+
+static int isstarted(void*);
+
+/* /proc/n/segment, in 9front's format. */
+static long
+segread(Conn *pc, void *va, long n, vlong off)
+{
+	static char *name[P9EMU_NSEG] = {"Stack", "Text", "Data", "Bss"};
+	struct p9emu_hostseg seg[P9EMU_NSEG];
+	uchar hdr[sizeof pc->hdr];
+	char buf[256];
+	int i, pid, m;
+
+	memmove(hdr, pc->hdr, sizeof hdr);
+	pid = pc->hostpid;
+	unlock(&tablk);
+	if(p9emu_host_segs(pid, hdr, sizeof hdr, seg) < 0)
+		return 0;
+	m = 0;
+	for(i = 0; i < P9EMU_NSEG; i++)
+		m += snprint(buf+m, sizeof buf-m, "%-6s %c%c %8llux %8llux %4d\n",
+			name[i], i == P9EMU_SEG_TEXT ? 'R' : ' ', ' ',
+			(uvlong)seg[i].base, (uvlong)seg[i].top, 1);
+	return readstr(off, va, n, buf);
+}
+
+/* Copy part of the stopped registers: the Ureg, or the FP state after it. */
+static long
+regio(Conn *pc, int fp, void *va, long n, vlong off, int write)
+{
+	uchar *p;
+	long len;
+	uvlong a;
+	int pid;
+
+	if(pc->dbgregs == nil && !fp && !write && pc->sysureg != 0){
+		/* Not stopped: the Ureg of the last syscall, as 9front's dbgreg. */
+		a = pc->sysureg;
+		len = pc->sysureglen;
+		pid = pc->hostpid;
+		unlock(&tablk);
+		if(off < 0 || off >= len)
+			return 0;
+		if(off + n > len)
+			n = len - off;
+		if(p9emu_host_read(pid, a + off, va, n) != n)
+			error(Enoreg);
+		return n;
+	}
+	if(pc->dbgregs == nil){
+		unlock(&tablk);
+		error(Enoreg);
+	}
+	p = pc->dbgregs + (fp ? pc->ureglen : 0);
+	len = fp ? pc->fplen : pc->ureglen;
+	if(off < 0 || off >= len)
+		n = 0;
+	else if(off + n > len)
+		n = len - off;
+	if(write){
+		memmove(p + off, va, n);
+		pc->regsdirty = 1;
+	}else
+		memmove(va, p + off, n);
+	unlock(&tablk);
+	return n;
+}
+
+/* /proc/n/mem: the memory of the client process. */
+static long
+memio(Conn *pc, void *va, long n, vlong off, int write)
+{
+	vlong r;
+	int pid;
+
+	if(write && !pc->stopped){
+		unlock(&tablk);
+		error(Ebadctl);
+	}
+	pid = pc->hostpid;
+	unlock(&tablk);
+	r = p9emu_host_mem(pid, off, va, n, write);
+	if(r < 0)
+		error(Ebadarg);
+	return r;
+}
+
+/* The client stopped: d holds its Ureg and FP state. Hold it until start. */
+vlong
+stopreq(Conn *c, uvlong ureglen, uvlong fplen, char *d, char *e, uchar *out, uint *outlen)
+{
+	uchar *r;
+	int n, dirty;
+
+	n = e - d;
+	if(n > 2048 || ureglen > n || fplen != n - ureglen || (r = malloc(n)) == nil){
+		kstrcpy(up->syserrstr, Ebadarg, ERRMAX);
+		return -1;
+	}
+	memmove(r, d, n);
+	lock(&tablk);
+	free(c->dbgregs);
+	c->dbgregs = r;
+	c->ureglen = ureglen;
+	c->fplen = fplen;
+	c->regsdirty = 0;
+	c->procctl = 0;
+	c->stopped = 1;
+	freedbg(c);
+	unlock(&tablk);
+	for(;;){
+		if(!waserror()){
+			sleep(&c->stopr, isstarted, c);
+			poperror();
+		}else
+			up->notepending = 0;
+		lock(&tablk);
+		if(isstarted(c))
+			break;
+		unlock(&tablk);
+	}
+	c->stopped = 0;
+	r = c->dbgregs;
+	c->dbgregs = nil;
+	dirty = c->regsdirty;
+	unlock(&tablk);
+	/* A debugger wrote the registers: the client loads them. */
+	if(dirty){
+		memmove(out, r, n);
+		*outlen = n;
+	}
+	free(r);
+	return dirty;
 }
 
 static void
@@ -318,6 +519,13 @@ procread(Chan *c, void *va, long n, vlong off)
 			p->time[TUser], p->time[TSys], ms, p->time[TCUser], p->time[TCSys],
 			p->time[TCReal], 0UL, (ulong)pc->basepri, (ulong)pc->basepri);
 		break;
+	case Qregs:
+	case Qfpregs:
+		return regio(pc, QTYPE(c->qid) == Qfpregs, va, n, off, 0);
+	case Qmem:
+		return memio(pc, va, n, off, 0);
+	case Qsegment:
+		return segread(pc, va, n, off);
 	case Qns:
 		pg = pc->proc->pgrp;
 		incref(pg);
@@ -461,52 +669,6 @@ isstarted(void *a)
 }
 
 /*
- * The process c stops here if a ctl message asked for it, as 9front's
- * procctl. It waits for start, kill or the end of its client.
- */
-void
-stoppoint(Conn *c, int where, int fnote)
-{
-	/* Most requests: nothing asked, so skip the lock. */
-	if(__atomic_load_n(&c->procctl, __ATOMIC_RELAXED) == 0)
-		return;
-	lock(&tablk);
-	switch(c->procctl){
-	case PCstop:
-		if(where == SPentry)
-			goto out;
-		break;
-	case PCtrace:
-		if(where == SPentry || (!c->notesent && !fnote))
-			goto out;
-		break;
-	case PCtracesys:
-		break;
-	default:
-		goto out;
-	}
-	c->procctl = 0;
-	c->stopped = 1;
-	freedbg(c);
-	unlock(&tablk);
-	for(;;){
-		if(!waserror()){
-			sleep(&c->stopr, isstarted, c);
-			poperror();
-		}else
-			up->notepending = 0;
-		lock(&tablk);
-		if(isstarted(c)){
-			c->stopped = 0;
-			break;
-		}
-		unlock(&tablk);
-	}
-out:
-	unlock(&tablk);
-}
-
-/*
  * Wait for pc to stop, as 9front's procstopwait. ctl, if not 0, asks it
  * to stop. Called under tablk; returns without it.
  */
@@ -578,6 +740,8 @@ startproc(Conn *pc, int ctl)
 	/* Syscalls that the client runs itself stop there too. */
 	if(ctl == PCtracesys)
 		ctlsend(pc, "stopsys");
+	else if(ctl == PCtrace)
+		ctlsend(pc, "stopnote");
 	wakeup(&pc->stopr);
 }
 
@@ -772,9 +936,21 @@ procwrite(Chan *c, void *va, long n, vlong off)
 	ulong id;
 
 	USED(off);
-	if(QTYPE(c->qid) == Qctl){
+	switch(QTYPE(c->qid)){
+	case Qctl:
 		procctlwrite(c, va, n);
 		return n;
+	case Qregs:
+	case Qfpregs:
+	case Qmem:
+		lock(&tablk);
+		if((pc = findpid(QPID(c->qid))) == nil){
+			unlock(&tablk);
+			error(Eprocdied);
+		}
+		if(QTYPE(c->qid) == Qmem)
+			return memio(pc, va, n, off, 1);
+		return regio(pc, QTYPE(c->qid) == Qfpregs, va, n, off, 1);
 	}
 	if(n >= ERRMAX)
 		error(Etoobig);

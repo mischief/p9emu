@@ -20,6 +20,17 @@
 
 #define MAXFDS 4u
 
+int
+p9emu_sock_peer_pid(int fd)
+{
+	struct ucred cr;
+	socklen_t n = sizeof(cr);
+
+	if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &n) < 0)
+		return -errno;
+	return cr.pid;
+}
+
 static int
 sock_addr(const char *path, struct sockaddr_un *sa)
 {

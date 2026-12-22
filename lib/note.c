@@ -13,6 +13,7 @@
 
 #include <fcntl.h>
 #include <sched.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -138,6 +139,8 @@ ctlmsg(struct p9emu_proc *p, const char *m)
 		p->stop_req = 1;
 	} else if (strcmp(m, "stopsys") == 0) {
 		p->stop_sys = 1;
+	} else if (strcmp(m, "stopnote") == 0) {
+		p->stop_note = 1;
 	} else if (strncmp(m, "nice ", 5) == 0) {
 		(void)setpriority(PRIO_PROCESS, 0,
 		                  (int)strtol(m + 5, NULL, 10));
@@ -193,6 +196,11 @@ p9emu_note_deliver(struct p9emu_proc *p, void *ctx)
 
 	if (p->nnote == 0 || p->notified)
 		return;
+	/* startstop: the debugger sees the note before the handler runs. */
+	if (p->stop_note) {
+		p->stop_note = 0;
+		p9emu_stop(p, uc);
+	}
 	memcpy(msg, p->note[0], sizeof(msg));
 	add_pc(msg, arch_pc(uc));
 	p->nnote--;
@@ -326,7 +334,7 @@ on_sigio(int sig, siginfo_t *si, void *ctx)
 	(void)si;
 	if (!p->in_call && in_plan9(p, ctx)) {
 		p9emu_note_drain(p);
-		p9emu_stop_check(p);
+		p9emu_stop_check(p, ctx, 0);
 		p9emu_note_deliver(p, ctx);
 	}
 	errno = saved;
@@ -403,6 +411,24 @@ own_note_fd(int fd)
 	return 0;
 }
 
+/* For /proc/n/mem: Yama lets only a tracer open it. */
+static void
+allow_server(const struct p9emu_proc *p)
+{
+	if (p->srv_pid > 0)
+		(void)prctl(PR_SET_PTRACER, (unsigned long)p->srv_pid, 0, 0, 0);
+}
+
+/* The arguments of HOSTPID and NOTEFD. */
+static void
+host_args(struct p9emu_proc *p, uint64_t *a)
+{
+	memset(a, 0, P9EMU_WIRE_NARG * sizeof(*a));
+	a[0] = (uint64_t)getpid();
+	a[1] = (uintptr_t)p->sysureg;
+	a[2] = p9_ureg_size;
+}
+
 /*
  * In a fork child: use the note socket from the rfork reply. Without one,
  * ask the server for a new one.
@@ -420,7 +446,13 @@ p9emu_note_use(struct p9emu_proc *p, int fd)
 	if (p->note_fd >= 0)
 		(void)close(p->note_fd);
 	p->note_fd = fd;
-	return 0;
+	allow_server(p);
+	uint64_t a[P9EMU_WIRE_NARG];
+	host_args(p, a);
+	return p9emu_remote_call(p, P9EMU_WIRE_HOSTPID, a, NULL, 0, NULL, 0,
+	                         NULL, 0, NULL) < 0
+	           ? -EPROTO
+		   : 0;
 }
 
 /* Give the server a new note socket: after HELLO and in a fork child. */
@@ -433,8 +465,9 @@ p9emu_note_register(struct p9emu_proc *p)
 	int r = p9emu_sock_pair(sv);
 	if (r < 0)
 		return r;
-	const struct p9emu_wire_req q = {.nr = P9EMU_WIRE_NOTEFD,
-	                                 .seq = ++p->seq};
+	allow_server(p);
+	struct p9emu_wire_req q = {.nr = P9EMU_WIRE_NOTEFD, .seq = ++p->seq};
+	host_args(p, q.a);
 	r = p9emu_sock_send_fds(p->srv_fd, &q, sizeof(q), &sv[1], 1);
 	(void)close(sv[1]);
 	if (r == 0) {

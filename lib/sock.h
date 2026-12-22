@@ -14,6 +14,9 @@ int p9emu_sock_accept(int lfd);
 int p9emu_sock_connect(const char *path);
 int p9emu_sock_pair(int *ret_fds);
 
+/* The pid of the process at the other end of a connection. */
+int p9emu_sock_peer_pid(int fd);
+
 /* One message each. recv returns 0 when the peer has closed. */
 ssize_t p9emu_sock_recv(int fd, void *buf, size_t n);
 int p9emu_sock_send(int fd, const void *buf, size_t n);

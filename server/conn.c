@@ -21,6 +21,15 @@ typedef struct p9emu_wire_rep Wrep;
 Proc *bootproc;
 
 /* Return the next NUL-terminated string in the request data, or nil. */
+/* The arguments of HOSTPID and NOTEFD: the Linux process of c. */
+static void
+sethostpid(Conn *c, uint64_t *a)
+{
+	c->hostpid = a[0];
+	c->sysureg = a[1];
+	c->sysureglen = a[2] <= 512 ? a[2] : 0;
+}
+
 static char*
 nextstr(char **p, char *e)
 {
@@ -127,9 +136,11 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 		return s1 ? execopen(s1, out, outfd) : badarg();
 	case P9EMU_WIRE_EXECCOMMIT:
 		return execcommit(c, s1, d, e);
-	case P9EMU_WIRE_STOP:
-		/* The stop point after this request does the work. */
+	case P9EMU_WIRE_HOSTPID:
+		sethostpid(c, q->a);
 		return 0;
+	case P9EMU_WIRE_STOP:
+		return stopreq(c, q->a[0], q->a[1], (char*)(q + 1), e, out, outlen);
 	case P9EMU_WIRE_ARGS:
 		s1 = procargs(up);
 		r = strlen(s1);
@@ -385,17 +396,17 @@ connproc(void *v)
 		}
 		outlen = 0;
 		outfd[0] = outfd[1] = -1;
-		if(q->nr == P9EMU_WIRE_NOTEFD)
+		if(q->nr == P9EMU_WIRE_NOTEFD){
+			sethostpid(c, q->a);
 			r = notestart(c, infd);
+		}
 		else{
 			if(infd >= 0)
 				close(infd);
-			stoppoint(c, SPentry, q->flags & P9EMU_WIRE_FNOTE);
 			notebegin(c, q->nr, q->flags, q->seq);
 			r = dispatch(c, q, (char*)(q + 1), (char*)c->in + n,
 				c->out + sizeof(Wrep), &outlen, outfd);
 			noteend(c);
-			stoppoint(c, SPexit, q->flags & P9EMU_WIRE_FNOTE);
 		}
 		if(reply(c, r, outlen, outfd) < 0)
 			break;

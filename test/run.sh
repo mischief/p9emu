@@ -213,6 +213,59 @@ period 1 admit p9emu: no real-time scheduler
 bogus fails"
 	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
 	;;
+dbg)
+	# regs, fpregs, mem, segment and text of a stopped process.
+	cp "$(dirname "$0")/p9/dbg.c" "$tmp/dbg.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c dbg.c && ${O}l -o dbg dbg.$O && ./dbg") || exit 1
+	exp="segment Stack Text
+regs 1 pc in spin 1
+fpregs 1
+text 1
+mem 7
+jumped 7"
+	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
+	;;
+acid)
+	# acid: a stack trace of a process in a syscall, and leak.
+	[ -f "$root/sys/src/libc/port/pool.c" ] || exit 77
+	cat >"$tmp/lk.c" <<'EOF2'
+#include <u.h>
+#include <libc.h>
+
+void
+leakit(void)
+{
+	malloc(100);
+	malloc(200);
+}
+
+void
+main(void)
+{
+	leakit();
+	sleep(100000);
+	exits(nil);
+}
+EOF2
+	cat >"$tmp/acid.rc" <<EOF2
+cd /mnt/term$tmp
+${O}c lk.c && ${O}l -o lk lk.$O || exit 1
+${O}c -a /sys/src/libc/port/pool.c >pool.$cpu.acid || exit 1
+bind -b . /sys/src/libc/port
+./lk &
+p=\$apid
+sleep 0.3
+echo 'stk()' | acid \$p | awk '{sub(/^acid: /, "")} /^[a-z_]+[(+]/{split(\$0, a, /[(+]/); print a[1]}'
+leak -s \$p | grep -c '^src'
+echo kill >/proc/\$p/ctl
+EOF2
+	out=$(run "$bin/rc" "/mnt/term$tmp/acid.rc") || exit 1
+	exp="sleep
+main
+_callmain
+1"
+	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
+	;;
 title)
 	# A write to /proc/n/args renames the host process, as ps shows it.
 	"$emu" -s "$sock" "$bin/rc" -c 'echo -n hello >/proc/$pid/args; sleep 2; echo' >/dev/null 2>&1 &

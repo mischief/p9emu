@@ -148,6 +148,35 @@ arch_set_arg_sp(ucontext_t *uc, uint64_t arg, uint64_t sp)
 	uc->uc_mcontext.regs[0] = arg;
 }
 
+/* FPsave: the 32 V registers, then control (FPCR) and status (FPSR). */
+size_t
+arch_fpregs_get(const ucontext_t *uc, void *buf)
+{
+	const struct fpsimd_rec *f = find_rec(uc, FPSIMD_MAGIC);
+	uint8_t *b = buf;
+
+	memset(b, 0, 520);
+	if (f != NULL) {
+		memcpy(b, f->vregs, sizeof(f->vregs));
+		memcpy(b + 512, &f->fpcr, 4);
+		memcpy(b + 516, &f->fpsr, 4);
+	}
+	return 520;
+}
+
+void
+arch_fpregs_set(ucontext_t *uc, const void *buf)
+{
+	struct fpsimd_rec *f = find_rec(uc, FPSIMD_MAGIC);
+	const uint8_t *b = buf;
+
+	if (f == NULL)
+		return;
+	memcpy(f->vregs, b, sizeof(f->vregs));
+	memcpy(&f->fpcr, b + 512, 4);
+	memcpy(&f->fpsr, b + 516, 4);
+}
+
 void
 arch_fp_save(const ucontext_t *uc)
 {

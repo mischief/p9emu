@@ -53,12 +53,9 @@ on_sigsys(int sig, siginfo_t *si, void *ctx)
 	(void)sig;
 	if (!trap_is_sigsys(si))
 		die("SIGSYS not from the syscall trap");
+	p9emu_stop_check(cur, uc, 1);
+	arch_to_ureg(uc, cur->sysureg);
 	arch_sysargs(uc, arg, NARG);
-	if (cur->stop_sys) {
-		cur->stop_sys = 0;
-		cur->stop_req = 1;
-		p9emu_stop_check(cur);
-	}
 	cur->uc = uc;
 	const int64_t r = p9emu_syscall(cur, arch_sysnum(uc), arg);
 	cur->uc = NULL;
@@ -67,7 +64,7 @@ on_sigsys(int sig, siginfo_t *si, void *ctx)
 	else
 		arch_set_ret(uc, (uint64_t)r);
 	/* A stop from /proc/n/ctl takes effect between syscalls. */
-	p9emu_stop_check(cur);
+	p9emu_stop_check(cur, uc, 1);
 	p9emu_note_block();
 	p9emu_note_deliver(cur, uc);
 }

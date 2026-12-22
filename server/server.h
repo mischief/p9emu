@@ -51,6 +51,19 @@ struct Conn {
 	int privatemem;
 	int trace;
 
+	/* For acid: the image, memory and registers of the client. */
+	int hostpid;	/* Linux pid of the client */
+	Chan *text;	/* the image, for /proc/n/text */
+	Chan *ntext;	/* the image of an exec that has not committed */
+	uchar hdr[40];	/* a.out header of text, for /proc/n/segment */
+	uchar nhdr[40];
+	uvlong sysureg;	/* client address of its Ureg at the last syscall */
+	int sysureglen;
+	uchar *dbgregs;	/* while stopped: the Ureg, then the FP state */
+	int ureglen;
+	int fplen;
+	int regsdirty;	/* the stop reply gives the client new registers */
+
 	/* For devproc, under its lock. */
 	Conn *tabnext;
 	uchar *in;
@@ -84,17 +97,15 @@ void notestop(Conn *c);
 void notebegin(Conn *c, ulong nr, ulong flags, ulong seq);
 void ctlinterrupt(Conn *c, int on);
 void ctlsend(Conn *c, char *msg);
+void settext(Conn *c);
 
 /* The stop points of a request, for the ctl messages stop and start. */
 enum {
 	PCstop = 1,
 	PCtrace,
 	PCtracesys,
-
-	SPentry = 0,
-	SPexit,
 };
-void stoppoint(Conn *c, int where, int fnote);
+vlong stopreq(Conn *c, uvlong ureglen, uvlong fplen, char *d, char *e, uchar *out, uint *outlen);
 void noteend(Conn *c);
 vlong rendezvous(uintptr tag, uintptr val, uchar *out, uint *outlen);
 void *_sysrendezvous(void *tag, void *val);
