@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /* The mount cache (mount -C) is not kept: devmnt always asks the server. */
 #include	"u.h"
 #include	"lib.h"

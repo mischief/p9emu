@@ -1,3 +1,4 @@
+/* drawterm kern/fns.h. */
 #define	ROUND(s, sz)	(((s)+((sz)-1))&~((sz)-1))
 
 Block*		adjustblock(Block*, int);

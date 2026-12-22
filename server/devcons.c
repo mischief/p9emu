@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 /*
  * drawterm kern/devcons.c, with user, pid and ppid as in 9front, a line
  * for each CPU in sysstat, and time writes that do nothing.

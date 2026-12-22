@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /* The ctl messages of /proc/n/ctl, as /rc/bin/stop and start use them. */
 #include <u.h>
 #include <libc.h>

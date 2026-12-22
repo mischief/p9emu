@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 /* drawterm kern/devfs-posix.c, with a fix in fswalk for union walks. */
 #include	"u.h"
 #include	<sys/types.h>

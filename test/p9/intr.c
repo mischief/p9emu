@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /* The ctl messages interrupt and nointerrupt, as libthread's ioproc uses them. */
 #include <u.h>
 #include <libc.h>

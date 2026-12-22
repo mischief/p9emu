@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 /*
  * drawterm kern/devip-posix.c. An announce on all addresses listens on
  * loopback only, unless the server runs with -A.

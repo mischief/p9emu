@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /* Draw a red square on the screen, then read one of its pixels back. */
 #include <u.h>
 #include <libc.h>

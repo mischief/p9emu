@@ -1,3 +1,4 @@
+/* drawterm kern/devip.h. */
 enum
 {
 	S_TCP,

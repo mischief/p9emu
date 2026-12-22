@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 /*
  * drawterm kern/devmouse.c, with 9front's mousein, and mousectl that
  * accepts the messages for mouse hardware and ignores them.

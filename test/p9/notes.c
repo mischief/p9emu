@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /* Plan 9 C: run tests build it with 6c under p9emu. */
 #include <u.h>
 #include <libc.h>

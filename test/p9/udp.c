@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /* A UDP announce with headers, as ndb/dns uses it, and a dial to it. */
 #include <u.h>
 #include <libc.h>

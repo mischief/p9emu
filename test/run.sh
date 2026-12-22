@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: ISC
 # Run one 9front binary under p9emu with its own server:
 # run.sh CASE P9EMU SERVER ROOT. Exits 77 (skip) without a 9front root.
 case_=$1 emu=$2 srv=$3 root=${4:-${P9EMU_ROOT:-}}

@@ -1,3 +1,4 @@
+/* drawterm kern/screen.h. */
 typedef struct Mouseinfo Mouseinfo;
 typedef struct Mousestate Mousestate;
 typedef struct Cursorinfo Cursorinfo;

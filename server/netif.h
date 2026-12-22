@@ -1,3 +1,4 @@
+/* drawterm kern/netif.h. */
 typedef struct Etherpkt	Etherpkt;
 typedef struct Netaddr	Netaddr;
 typedef struct Netfile	Netfile;

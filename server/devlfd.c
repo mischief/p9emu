@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 /*
  * drawterm kern/devlfd-posix.c. A note interrupts a blocked read or
  * write: the server sends SIGUSR2 to the thread.

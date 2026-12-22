@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /* #A: volume, one writer, the write delay and the samples, as 9front. */
 #include <u.h>
 #include <libc.h>

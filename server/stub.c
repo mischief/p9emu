@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 /* drawterm kern/stub.c without postnote, which server/note.c has. */
 #include "u.h"
 #include "lib.h"

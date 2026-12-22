@@ -1,7 +1,8 @@
 # p9emu
 
 Copyright (c) 2026 Nick Owens <mischief@offblast.org>  
-ISC License — see [LICENSE](LICENSE)
+ISC License, with MIT-licensed parts from drawterm and 9front — see
+[LICENSE](LICENSE)
 
 p9emu runs 9front amd64 and arm64 programs on Linux. It runs the a.out natively
 at the addresses that the 9front kernel uses. Each system call goes to

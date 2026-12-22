@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 /* drawterm kern/devroot.c, with the mount points of 9front's devroot and /mnt/term. */
 #include	"u.h"
 #include	"lib.h"

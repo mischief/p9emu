@@ -1,3 +1,4 @@
+/* drawterm kern/dat.h. */
 #define	KNAMELEN		28	/* max length of name held in kernel */
 
 #define	BLOCKALIGN		8

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /* A fault with no note handler leaves the process Broken until kill. */
 #include <u.h>
 #include <libc.h>

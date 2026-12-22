@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 /* 9front sys/src/9/port/devshr.c, built against drawterm's kernel. */
 #include	"u.h"
 #include	"lib.h"

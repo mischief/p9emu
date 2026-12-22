@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 #include "u.h"
 #include "lib.h"
 #include "dat.h"

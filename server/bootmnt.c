@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: ISC
 /*
  * A mount of /srv/boot attaches the host root directly, with no 9P.
  * A program that reads /srv/boot itself still talks to exportfs.

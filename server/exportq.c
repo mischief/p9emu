@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /*
  * The reply queue of exportfs. A kernel process writes the replies, so a
  * full pipe to the client does not stop the loop that reads requests.

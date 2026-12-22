@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 /* The files that acid reads: regs, fpregs, mem, segment and text. */
 #include <u.h>
 #include <libc.h>

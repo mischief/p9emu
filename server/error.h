@@ -1,3 +1,4 @@
+/* drawterm kern/error.h. */
 extern char Enoerror[];		/* no error */
 extern char Emount[];		/* inconsistent mount */
 extern char Eunmount[];		/* not mounted */
