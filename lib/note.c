@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include <fcntl.h>
+#include <sched.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -125,6 +126,36 @@ p9emu_exits(struct p9emu_proc *p, const char *msg)
 	_exit(n == 0 ? 0 : 1);
 }
 
+/*
+ * A ctl message that the server sent for this host process: stop, or a
+ * priority or CPU from /proc/n/ctl. The server checks permission; Linux
+ * can still refuse a higher priority.
+ */
+static void
+ctlmsg(struct p9emu_proc *p, const char *m)
+{
+	if (strcmp(m, "stop") == 0) {
+		p->stop_req = 1;
+	} else if (strcmp(m, "stopsys") == 0) {
+		p->stop_sys = 1;
+	} else if (strncmp(m, "nice ", 5) == 0) {
+		(void)setpriority(PRIO_PROCESS, 0,
+		                  (int)strtol(m + 5, NULL, 10));
+	} else if (strncmp(m, "cpu ", 4) == 0) {
+		long n = strtol(m + 4, NULL, 10);
+		const long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+		cpu_set_t set;
+
+		if (ncpu <= 0)
+			return;
+		if (n < 0)
+			n = (long)getpid() % ncpu;
+		CPU_ZERO(&set);
+		CPU_SET((size_t)(n % ncpu), &set);
+		(void)sched_setaffinity(0, sizeof(set), &set);
+	}
+}
+
 void
 p9emu_note_drain(struct p9emu_proc *p)
 {
@@ -142,6 +173,10 @@ p9emu_note_drain(struct p9emu_proc *p)
 		buf[n] = '\0';
 		if (buf[0] == P9EMU_WIRE_NOTEKILL)
 			p9emu_exits(p, buf + 1);
+		if (buf[0] == P9EMU_WIRE_NOTECTL) {
+			ctlmsg(p, buf + 1);
+			continue;
+		}
 		(void)queue(p, buf, 0);
 	}
 }
@@ -291,6 +326,7 @@ on_sigio(int sig, siginfo_t *si, void *ctx)
 	(void)si;
 	if (!p->in_call && in_plan9(p, ctx)) {
 		p9emu_note_drain(p);
+		p9emu_stop_check(p);
 		p9emu_note_deliver(p, ctx);
 	}
 	errno = saved;

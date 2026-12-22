@@ -77,6 +77,8 @@ struct p9emu_proc {
 	uint32_t seq;         /* count of server requests */
 	volatile int in_call; /* a server request is out */
 	int args_new;         /* the server has a new name for the title */
+	int stop_req;         /* the ctl message stop: enter the server */
+	int stop_sys;         /* startsyscall: stop at the next syscall */
 	uint64_t notify;      /* handler from notify(2), or 0 */
 	int notified;         /* the handler runs */
 	uint64_t noteureg;    /* Ureg of the running handler */
@@ -158,6 +160,7 @@ int64_t p9emu_semrelease(struct p9emu_proc *p, int32_t *addr, int32_t count);
 void p9emu_title_init(void);
 void p9emu_title_set(char *const *argv);
 void p9emu_title_set_str(const char *s);
+void p9emu_stop_check(struct p9emu_proc *p);
 
 /* exec.c */
 int64_t p9emu_exec_commit(struct p9emu_proc *p, const char *name,

@@ -91,6 +91,17 @@ p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 	return r;
 }
 
+/* The ctl message stop: wait in the server until start. */
+void
+p9emu_stop_check(struct p9emu_proc *p)
+{
+	if (!p->stop_req)
+		return;
+	p->stop_req = 0;
+	(void)p9emu_remote_call(p, P9EMU_WIRE_STOP, NULL, NULL, 0, NULL, 0,
+	                        NULL, 0, NULL);
+}
+
 /* Show the name that a write to /proc/n/args gave, as ps does. */
 static void
 update_title(struct p9emu_proc *p)

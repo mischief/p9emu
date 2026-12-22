@@ -113,6 +113,12 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 	kstrcpy(p->text, up->text, KNAMELEN);
 	kstrcpy(p->user, up->user, KNAMELEN);
 	p->noteid = flag & P9_RFNOTEG ? p->pid : up->noteid;
+	nc->hang = c->hang;
+	nc->basepri = c->basepri;
+	nc->fixedpri = c->fixedpri;
+	nc->wired = c->wired;
+	nc->noswap = c->noswap;
+	nc->privatemem = c->privatemem;
 	if(up->args != nil)
 		p->args = strdup(up->args);
 	p->time[TReal] = msnow();
@@ -201,6 +207,11 @@ execcommit(Conn *c, char *name, char *args, char *e)
 	free(up->args);
 	up->args = q;
 	unlock(&c->notelk);
+	/* As 9front's sysexec: hang stops the new image before it runs. */
+	c->privatemem = 0;
+	c->noswap = 0;
+	if(c->hang)
+		c->procctl = PCstop;
 	f = up->fgrp;
 	for(i = 0; i <= f->maxfd; i++){
 		ch = f->fd[i];

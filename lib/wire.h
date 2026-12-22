@@ -33,6 +33,15 @@
 /* Get the name that ps shows, after a reply with RARGS. */
 #define P9EMU_WIRE_ARGS 1003u
 
+/* The client stopped in Plan 9 code: the server holds the reply until start. */
+#define P9EMU_WIRE_STOP 1004u
+
+/*
+ * First byte of a ctl message for the client on the note socket: "stop",
+ * "nice n" or "cpu n". It is not a note.
+ */
+#define P9EMU_WIRE_NOTECTL '\002'
+
 /* First byte of a note that ends the process without its handler. */
 #define P9EMU_WIRE_NOTEKILL '\001'
 

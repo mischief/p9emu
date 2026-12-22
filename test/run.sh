@@ -198,6 +198,21 @@ intr)
 	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c intr.c && ${O}l -o intr intr.$O && ./intr") || exit 1
 	[ "$(echo $out)" = "blocked -1 pending -1 interrupted cleared 1" ] || { echo "$out"; exit 1; }
 	;;
+ctl)
+	# The other ctl messages: stop, start, hang, close, pri, admit.
+	cp "$(dirname "$0")/p9/ctl.c" "$tmp/ctl.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c ctl.c && ${O}l -o ctl ctl.$O && ./ctl") || exit 1
+	exp="spin Stopped Running
+killed gone
+naps Stopped Stopped
+hang Stopped
+hung
+close 1
+pri 5
+period 1 admit p9emu: no real-time scheduler
+bogus fails"
+	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
+	;;
 title)
 	# A write to /proc/n/args renames the host process, as ps shows it.
 	"$emu" -s "$sock" "$bin/rc" -c 'echo -n hello >/proc/$pid/args; sleep 2; echo' >/dev/null 2>&1 &

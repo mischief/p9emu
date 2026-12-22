@@ -104,6 +104,7 @@ noteproc(void *v)
 	if(c->insyscall && !c->notestopping)
 		interrupt(c);
 	unlock(&c->notelk);
+	wakeup(&c->stopr);
 	return nil;
 }
 
@@ -201,6 +202,30 @@ noteend(Conn *c)
 }
 
 /*
+ * A ctl message for the client, after P9EMU_WIRE_NOTECTL on the note
+ * socket: stop, or a priority or CPU for its host process.
+ */
+static void
+ctlsendlocked(Conn *c, char *msg)
+{
+	char buf[ERRMAX];
+
+	if(c->notefd < 0)
+		return;
+	snprint(buf, sizeof buf, "%c%s", P9EMU_WIRE_NOTECTL, msg);
+	if(send(c->notefd, buf, strlen(buf), MSG_DONTWAIT|MSG_NOSIGNAL) >= 0)
+		c->stopsent = 1;
+}
+
+void
+ctlsend(Conn *c, char *msg)
+{
+	lock(&c->notelk);
+	ctlsendlocked(c, msg);
+	unlock(&c->notelk);
+}
+
+/*
  * The ctl message interrupt, as 9front's procinterrupt: a sleep in the
  * current or next request returns Eintr. nointerrupt cancels it.
  */
@@ -237,12 +262,19 @@ postnote(Proc *p, int dolock, char *msg, int flag)
 		snprint(buf, sizeof buf, "%c%s", P9EMU_WIRE_NOTEKILL, msg);
 	else
 		snprint(buf, sizeof buf, "%s", msg);
+	if(flag == NExit){
+		c->stopkill = 1;
+		wakeup(&c->stopr);
+	}
 	lock(&c->notelk);
 	r = 0;
 	if(c->notefd >= 0){
 		r = send(c->notefd, buf, strlen(buf), MSG_DONTWAIT|MSG_NOSIGNAL) >= 0;
 		if(r)
 			c->notesent = 1;
+		/* startstop: the process stops at its next note. */
+		if(r && c->procctl == PCtrace && !c->insyscall)
+			ctlsendlocked(c, "stop");
 		if(r && p != _tryproc() && c->insyscall)
 			interrupt(c);
 	}else if(c->nearly < nelem(c->early)){

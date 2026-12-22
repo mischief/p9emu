@@ -54,6 +54,12 @@ before it runs. On the socket:
 
 - The server sends a note as a string, from `postnote`. The client gets
   SIGIO, or reads the socket after its next reply.
+- The server sends a ctl message from `/proc/n/ctl` as a string that
+  starts with `P9EMU_WIRE_NOTECTL`: `stop`, `stopsys`, `nice n` or
+  `cpu n`. The client sets its host priority or CPU itself. For `stop`,
+  it sends STOP (1004) between syscalls, and the server holds the reply
+  until `start`. For `stopsys` (from `startsyscall`), it sends STOP at
+  its next syscall.
 - The client sends `struct p9emu_wire_intr` with the seq of the request
   that a note signal interrupted. If the server still runs that request,
   it sets `notepending` and wakes the process, as 9front's `postnote`

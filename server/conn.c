@@ -127,6 +127,9 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 		return s1 ? execopen(s1, out, outfd) : badarg();
 	case P9EMU_WIRE_EXECCOMMIT:
 		return execcommit(c, s1, d, e);
+	case P9EMU_WIRE_STOP:
+		/* The stop point after this request does the work. */
+		return 0;
 	case P9EMU_WIRE_ARGS:
 		s1 = procargs(up);
 		r = strlen(s1);
@@ -236,9 +239,10 @@ reply(Conn *c, vlong ret, uint len, int *fd)
 	rp->len = len;
 	/* The client reads the note socket only when told. */
 	lock(&c->notelk);
-	if(c->notesent)
+	if(c->notesent || c->stopsent)
 		rp->flags |= P9EMU_WIRE_RNOTE;
 	c->notesent = 0;
+	c->stopsent = 0;
 	unlock(&c->notelk);
 	if(c->proc != nil && c->proc->argsnew)
 		rp->flags |= P9EMU_WIRE_RARGS;
@@ -386,10 +390,12 @@ connproc(void *v)
 		else{
 			if(infd >= 0)
 				close(infd);
+			stoppoint(c, SPentry, q->flags & P9EMU_WIRE_FNOTE);
 			notebegin(c, q->nr, q->flags, q->seq);
 			r = dispatch(c, q, (char*)(q + 1), (char*)c->in + n,
 				c->out + sizeof(Wrep), &outlen, outfd);
 			noteend(c);
+			stoppoint(c, SPexit, q->flags & P9EMU_WIRE_FNOTE);
 		}
 		if(reply(c, r, outlen, outfd) < 0)
 			break;
@@ -422,6 +428,8 @@ newconn(int fd)
 	c = mallocz(sizeof *c, 1);
 	c->fd = fd;
 	c->notefd = -1;
+	c->basepri = 10;	/* PriNormal */
+	c->wired = -1;
 	c->in = malloc(P9EMU_WIRE_MSGMAX);
 	c->out = malloc(P9EMU_WIRE_MSGMAX);
 	if(c->in == nil || c->out == nil)

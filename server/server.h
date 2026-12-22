@@ -31,6 +31,25 @@ struct Conn {
 	int notestopping;	/* notestop runs: the note thread must not interrupt */
 	int clientgone;	/* the note socket closed: requests are interrupted */
 	int intrpend;	/* a ctl interrupt that no sleep has taken yet */
+	int stopsent;	/* a ctl message went to the client since the last reply */
+
+	/* The ctl messages stop and start, under the devproc lock. */
+	int procctl;	/* PCstop, PCtrace or PCtracesys */
+	int stopped;	/* at a stop point, until start */
+	int stopkill;	/* a kill note ends the stop */
+	Conn *pdbg;	/* the process that waits for this one to stop */
+	int dbgdone;	/* for the waiter: the process stopped or ended */
+	Rendez stopr;	/* the stopped process sleeps here */
+	Rendez dbgr;	/* the waiter sleeps here */
+
+	/* Other ctl state, copied by fork as 9front does. */
+	int hang;	/* stop after exec */
+	int basepri;
+	int fixedpri;
+	int wired;	/* the CPU, or -1 */
+	int noswap;
+	int privatemem;
+	int trace;
 
 	/* For devproc, under its lock. */
 	Conn *tabnext;
@@ -64,6 +83,18 @@ int notestart(Conn *c, int fd);
 void notestop(Conn *c);
 void notebegin(Conn *c, ulong nr, ulong flags, ulong seq);
 void ctlinterrupt(Conn *c, int on);
+void ctlsend(Conn *c, char *msg);
+
+/* The stop points of a request, for the ctl messages stop and start. */
+enum {
+	PCstop = 1,
+	PCtrace,
+	PCtracesys,
+
+	SPentry = 0,
+	SPexit,
+};
+void stoppoint(Conn *c, int where, int fnote);
 void noteend(Conn *c);
 vlong rendezvous(uintptr tag, uintptr val, uchar *out, uint *outlen);
 void *_sysrendezvous(void *tag, void *val);
