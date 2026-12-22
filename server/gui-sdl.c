@@ -296,19 +296,49 @@ special(SDL_Keycode k)
 	return 0;
 }
 
+/*
+ * The rune that each held key sent, so that its release sends the same
+ * rune. Text events have no release: the text of a key goes to the key
+ * that went down last. Only the SDL thread uses these.
+ */
+static Rune held[SDL_NUM_SCANCODES];
+static int textkey = -1;	/* key down that waits for its text, or -1 */
+
+static void
+press(int sc, Rune r)
+{
+	if(held[sc] != 0 && held[sc] != r)
+		kbdkey(held[sc], 0);
+	held[sc] = r;
+	kbdkey(r, 1);
+}
+
 static void
 key(SDL_KeyboardEvent *e, int down)
 {
 	SDL_Keycode k;
 	Rune r;
+	int sc;
 
+	sc = e->keysym.scancode;
+	if(sc < 0 || sc >= SDL_NUM_SCANCODES)
+		return;
+	if(!down){
+		if(textkey == sc)
+			textkey = -1;
+		if(held[sc] != 0)
+			kbdkey(held[sc], 0);
+		held[sc] = 0;
+		return;
+	}
 	k = e->keysym.sym;
 	r = special(k);
 	/* With Ctrl, SDL sends no text: make the control character. */
 	if(r == 0 && (e->keysym.mod & KMOD_CTRL) && k >= '@' && k < 0x80)
 		r = k & 0x1f;
+	textkey = r == 0 ? sc : -1;
 	if(r != 0)
-		kbdkey(r, down);
+		press(sc, r);
 }
 
 static void
@@ -318,6 +348,12 @@ text(char *s)
 
 	while(*s != 0){
 		s += chartorune(&r, s);
+		if(textkey >= 0){
+			press(textkey, r);
+			textkey = -1;
+			continue;
+		}
+		/* Text with no key, as from an input method. */
 		kbdkey(r, 1);
 		kbdkey(r, 0);
 	}
