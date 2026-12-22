@@ -151,6 +151,14 @@ arch_fp_restore(ucontext_t *uc)
 		*uc->uc_mcontext.fpregs = note_fp;
 }
 
+/* amd64 does not check the alignment of sp. */
+int
+arch_emulate_sp(ucontext_t *uc)
+{
+	(void)uc;
+	return 0;
+}
+
 int
 arch_fault_write(const ucontext_t *uc)
 {

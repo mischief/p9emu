@@ -166,6 +166,209 @@ arch_fp_restore(ucontext_t *uc)
 		memcpy(f, &note_fp, sizeof(note_fp));
 }
 
+/*
+ * 9front clears SCTLR_EL1.SA0, so its code can run with sp 8 mod 16, as
+ * libthread stacks do. Linux checks the alignment: emulate each load and
+ * store with sp as the base register.
+ */
+struct ldst {
+	int load, sign, vec, pair, wback, post;
+	unsigned size; /* bytes for each register */
+	unsigned ext;  /* a signed load extends to this many bytes */
+	unsigned rt, rt2;
+	int64_t off;
+};
+
+static int64_t
+sext(uint64_t v, unsigned bits)
+{
+	const uint64_t m = UINT64_C(1) << (bits - 1);
+
+	v &= (m << 1) - 1;
+	return (int64_t)((v ^ m) - m);
+}
+
+/* An index register, extended and shifted as option and S say. */
+static int64_t
+regoff(const ucontext_t *uc, uint32_t in, unsigned scale)
+{
+	const unsigned rm = in >> 16 & 31;
+	const unsigned opt = in >> 13 & 7;
+	const uint64_t v = rm == 31 ? 0 : uc->uc_mcontext.regs[rm];
+	int64_t x;
+
+	switch (opt) {
+	case 2:
+		x = (int64_t)(uint32_t)v;
+		break;
+	case 6:
+		x = sext(v, 32);
+		break;
+	case 3:
+	case 7:
+		x = (int64_t)v;
+		break;
+	default:
+		return INT64_MIN;
+	}
+	return (in >> 12 & 1) ? x * (INT64_C(1) << scale) : x;
+}
+
+/* Single register: unsigned offset, unscaled, pre, post and register. */
+static int
+decode_one(const ucontext_t *uc, uint32_t in, struct ldst *d)
+{
+	const unsigned sz = in >> 30, opc = in >> 22 & 3;
+
+	d->vec = in >> 26 & 1;
+	d->rt = in & 31;
+	if (d->vec) {
+		d->size = (opc & 2) ? 16 : 1u << sz;
+		if ((opc & 2) && sz != 0)
+			return 0;
+		d->load = opc & 1;
+	} else {
+		d->size = 1u << sz;
+		d->load = opc != 0;
+		d->sign = opc >= 2;
+		if (d->sign && sz == 3)
+			return 0; /* prefetch */
+		d->ext = opc == 3 ? 4 : 8;
+	}
+	const unsigned scale = (unsigned)__builtin_ctz(d->size);
+	if ((in & 0x3b000000) == 0x39000000) {
+		d->off = (int64_t)((in >> 10 & 0xfff) << scale);
+		return 1;
+	}
+	if ((in & 0x3b200000) == 0x38000000) {
+		d->off = sext(in >> 12, 9);
+		switch (in >> 10 & 3) {
+		case 1:
+			d->wback = d->post = 1;
+			break;
+		case 3:
+			d->wback = 1;
+			break;
+		}
+		return 1;
+	}
+	if ((in & 0x3b200c00) == 0x38200800) {
+		d->off = regoff(uc, in, scale);
+		return d->off != INT64_MIN;
+	}
+	return 0;
+}
+
+/* Register pairs: offset, pre and post. */
+static int
+decode_pair(uint32_t in, struct ldst *d)
+{
+	const unsigned opc = in >> 30;
+
+	d->pair = 1;
+	d->vec = in >> 26 & 1;
+	d->load = in >> 22 & 1;
+	d->rt = in & 31;
+	d->rt2 = in >> 10 & 31;
+	if (d->vec) {
+		if (opc == 3)
+			return 0;
+		d->size = 4u << opc;
+	} else if (opc == 0) {
+		d->size = 4;
+	} else if (opc == 2) {
+		d->size = 8;
+	} else if (opc == 1 && d->load) {
+		d->size = 4; /* LDPSW */
+		d->sign = 1;
+		d->ext = 8;
+	} else {
+		return 0;
+	}
+	d->off = sext(in >> 15, 7) * (int64_t)d->size;
+	switch (in >> 23 & 7) {
+	case 0:
+	case 2:
+		break;
+	case 1:
+		d->wback = d->post = 1;
+		break;
+	case 3:
+		d->wback = 1;
+		break;
+	default:
+		return 0;
+	}
+	return 1;
+}
+
+static void
+xfer(ucontext_t *uc, struct fpsimd_rec *fp, const struct ldst *d, unsigned rt,
+     uint64_t addr)
+{
+	uint64_t *v = d->vec ? &fp->vregs[2 * rt] : NULL;
+	uint64_t buf[2] = {0, 0};
+
+	if (d->load) {
+		memcpy(buf, (const void *)addr, d->size);
+		if (v != NULL) {
+			v[0] = buf[0];
+			v[1] = buf[1];
+			return;
+		}
+		if (rt == 31)
+			return;
+		uint64_t x = buf[0];
+		if (d->sign) {
+			x = (uint64_t)sext(x, 8 * d->size);
+			if (d->ext == 4)
+				x &= UINT32_MAX;
+		}
+		uc->uc_mcontext.regs[rt] = x;
+		return;
+	}
+	if (v != NULL) {
+		buf[0] = v[0];
+		buf[1] = v[1];
+	} else if (rt != 31) {
+		buf[0] = uc->uc_mcontext.regs[rt];
+	}
+	memcpy((void *)addr, buf, d->size);
+}
+
+int
+arch_emulate_sp(ucontext_t *uc)
+{
+	struct ldst d;
+	uint32_t in;
+
+	memset(&d, 0, sizeof(d));
+	memcpy(&in, (const void *)uc->uc_mcontext.pc, sizeof(in));
+	if ((in >> 5 & 31) != 31 || (uc->uc_mcontext.sp & 15) == 0)
+		return 0;
+	if ((in & 0x3a000000) == 0x28000000) {
+		if (!decode_pair(in, &d))
+			return 0;
+	} else if ((in & 0x3a000000) == 0x38000000) {
+		if (!decode_one(uc, in, &d))
+			return 0;
+	} else {
+		return 0;
+	}
+	struct fpsimd_rec *fp = NULL;
+	if (d.vec && (fp = find_rec(uc, FPSIMD_MAGIC)) == NULL)
+		return 0;
+	const uint64_t sp = uc->uc_mcontext.sp;
+	const uint64_t addr = d.post ? sp : sp + (uint64_t)d.off;
+	xfer(uc, fp, &d, d.rt, addr);
+	if (d.pair)
+		xfer(uc, fp, &d, d.rt2, addr + d.size);
+	if (d.wback)
+		uc->uc_mcontext.sp = sp + (uint64_t)d.off;
+	uc->uc_mcontext.pc += 4;
+	return 1;
+}
+
 /* The WnR bit of the syndrome of a data abort. */
 int
 arch_fault_write(const ucontext_t *uc)

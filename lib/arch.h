@@ -43,6 +43,12 @@ void arch_set_arg_sp(ucontext_t *uc, uint64_t arg, uint64_t sp);
 void arch_fp_save(const ucontext_t *uc);
 void arch_fp_restore(ucontext_t *uc);
 
+/*
+ * Run the load or store at the pc that faulted because sp is not aligned,
+ * and step past it. Return 0 if it is not such an instruction.
+ */
+int arch_emulate_sp(ucontext_t *uc);
+
 /* Whether a SIGSEGV or SIGBUS came from a write. */
 int arch_fault_write(const ucontext_t *uc);
 

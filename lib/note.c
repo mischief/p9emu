@@ -309,6 +309,8 @@ on_fault(int sig, siginfo_t *si, void *ctx)
 		(void)signal(sig, SIG_DFL);
 		return;
 	}
+	if (sig == SIGBUS && si->si_code == BUS_ADRALN && arch_emulate_sp(uc))
+		return;
 	const char *what = sig == SIGFPE   ? "sys: trap: divide error"
 	                   : sig == SIGILL ? "sys: trap: invalid opcode"
 	                                   : NULL;

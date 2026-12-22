@@ -153,7 +153,7 @@ autostart)
 	;;
 boot-int)
 	# SIGINT to p9emu -b ends every process of its session.
-	(sleep 30 | env --default-signal=INT "$emu" -s "$sock" -b cpu > "$tmp/out" 2>&1) &
+	(sleep 30 | env --default-signal=INT "$emu" -s "$sock" -b cpu > "$tmp/out" 2>&1) >/dev/null 2>&1 &
 	for i in $(seq 1 50); do
 		run "$bin/rc" -c 'ps' 2>/dev/null | grep -q ' init$' && break
 		sleep 0.1
