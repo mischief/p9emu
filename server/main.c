@@ -105,10 +105,14 @@ envfile(char *name, char *path)
 static void
 bootenv(void)
 {
-	char host[64];
+	char host[64], *home;
 
 	up->egrp = newegrp();
 	bootset("user", getuser());
+	/* As 9front's newns. The server makes the directory, for /tmp. */
+	home = smprint("/usr/%s", getuser());
+	bootset("home", home);
+	free(home);
 	if(gethostname(host, sizeof host) < 0)
 		strcpy(host, "p9emu");
 	host[sizeof host - 1] = 0;

@@ -380,8 +380,8 @@ title)
 	case $t in "p9emu: rc [hello]"*) ;; *) echo "$t"; exit 1 ;; esac
 	;;
 env-boot)
-	out=$(run "$bin/rc" -c 'echo $objtype; date >/dev/null && echo date') || exit 1
-	[ "$(echo $out)" = "$cpu date" ]
+	out=$(run "$bin/rc" -c 'echo $objtype; date >/dev/null && echo date; echo $home') || exit 1
+	[ "$(echo $out)" = "$cpu date /usr/$(id -un)" ] || { echo "$out"; exit 1; }
 	;;
 env-group)
 	# A child shares the environment; rfork e gives it a copy.
