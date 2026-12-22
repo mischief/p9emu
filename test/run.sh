@@ -409,15 +409,16 @@ note-pipe)
 	case $out in "seq "*": sys: write on closed pipe pc=0x"*) ;; *) echo "$out"; exit 1 ;; esac
 	;;
 note-sigint)
-	# Job control: the job gets its own process group, and sh does not
-	# start it with SIGINT ignored.
-	set -m
+	# Start the client as a shell job: its own process group, and SIGINT
+	# not ignored. sh ignores it in a background command.
+	command -v setsid >/dev/null || exit 77
+	env --default-signal=INT true 2>/dev/null || exit 77
 	cp "$(dirname "$0")/p9/notes.c" "$tmp/notes.c" || exit 1
 	run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c notes.c && ${O}l -o notes notes.$O" || exit 1
 	mkfifo "$tmp/fifo" || exit 1
 	exec 3<>"$tmp/fifo"
 	for m in block stdin; do
-		"$emu" -s "$sock" "$bin/rc" -c "fn sigint { echo caught }; /mnt/term$tmp/notes $m; echo after" \
+		setsid env --default-signal=INT "$emu" -s "$sock" "$bin/rc" -c "fn sigint { echo caught }; /mnt/term$tmp/notes $m; echo after" \
 			<&3 > "$tmp/out" &
 		c=$!
 		for i in $(seq 50); do grep -q ready "$tmp/out" && break; sleep 0.1; done
@@ -506,8 +507,17 @@ srv-boot)
 	;;
 boot)
 	# p9emuboot starts factotum, then init runs cpurc and reads commands.
+	# An ntp address keeps timesync from a DNS lookup that the host's
+	# network may not answer.
+	printf 'ntp=127.0.0.1\n' > "$tmp/plan9.ini"
+	SDL_VIDEODRIVER=dummy "$srv" -c "$tmp/plan9.ini" -l "$(dirname "$0")/../rc" \
+		-r "$root" -s "$tmp/b.sock" > "$tmp/b.log" 2>&1 &
+	bpid=$!
+	i=0
+	while [ ! -S "$tmp/b.sock" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
 	printf '%s\n' 'ls /mnt/factotum/ctl; cat /dev/user; echo' 'slay init | rc' |
-		"$emu" -s "$sock" -b cpu > "$tmp/out" 2>&1
+		"$emu" -s "$tmp/b.sock" -b cpu > "$tmp/out" 2>&1
+	kill $bpid
 	out=$(grep -v "^$\|^init: starting\|dns resolver\|started on tcp" "$tmp/out")
 	[ "$(echo $out)" = "/mnt/factotum/ctl $USER" ] || { echo "$out"; exit 1; }
 	;;
