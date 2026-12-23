@@ -75,6 +75,10 @@ struct Conn {
 	char *exitmsg;	/* from exits; nil if the client did not call it */
 };
 
+/* boot.c */
+extern char *bootfile;
+void boot(char *root, char *lib);
+
 /* bootmnt.c */
 void bootmntinit(int fd, char *root);
 int sysmount9(int fd, int afd, char *new, int flag, char *spec);
@@ -84,23 +88,31 @@ char *bootspec(Mount *m);
 #define nomntdevs "|decp"
 
 /* proc.c */
+extern Proc *bootproc;
 ulong msnow(void);
+int syserr(void);
 
 /* conn.c */
-extern Proc *bootproc;
 void serve(int lfd);
 void startconn(Conn *c);
 Conn *newconn(int fd);
 int connections(void);
-int syserr(void);
 
 /* note.c */
-int notestart(Conn *c, int fd);
-void notestop(Conn *c);
+void procinterrupt(Proc *p);
 void notebegin(Conn *c, ulong nr, ulong flags, ulong seq);
 void ctlinterrupt(Conn *c, int on);
-void ctlsend(Conn *c, char *msg);
 void settext(Conn *c);
+
+/*
+ * The transport, such as notesock.c: deliver a note or a ctl message to
+ * the process, and interrupt its request. Call conninterrupt with notelk.
+ */
+int connnote(Conn *c, Proc *p, char *msg, int flag);
+void ctlsend(Conn *c, char *msg);
+void conninterrupt(Conn *c);
+int notestart(Conn *c, int fd);
+void notestop(Conn *c);
 
 /* The stop points of a request, for the ctl messages stop and start. */
 enum {
@@ -124,8 +136,10 @@ void procadd(Conn *c);
 void procdel(Conn *c);
 
 /* proc.c */
-vlong forkproc(Conn *c, ulong flag, int *ret_fd);
-vlong execopen(char *name, uchar *buf, int *ret_fd);
+vlong forkchild(Conn *c, Conn *nc, ulong flag);
+int rforkgroups(ulong flag);
+Proc *newbootchild(Conn *c);
+vlong execread(char *name, uchar *buf, int (*put)(void*, uchar*, long), void *arg);
 int execcommit(Conn *c, char *name, char *args, char *e);
 void setexits(Conn *c, char *msg, ulong utime, ulong stime);
 vlong await(Conn *c, char *buf, long n);

@@ -17,9 +17,6 @@
 typedef struct p9emu_wire_req Wreq;
 typedef struct p9emu_wire_rep Wrep;
 
-/* The process that booted the server. New processes copy its namespace. */
-Proc *bootproc;
-
 /* Return the next NUL-terminated string in the request data, or nil. */
 /* The arguments of HOSTPID and NOTEFD: the Linux process of c. */
 static void
@@ -51,14 +48,6 @@ clampcount(uvlong n)
 	return n > P9EMU_WIRE_MAXDATA ? P9EMU_WIRE_MAXDATA : (long)n;
 }
 
-/* Put the error of a failed call into up->syserrstr, as the wrappers do. */
-int
-syserr(void)
-{
-	kstrcpy(up->syserrstr, up->errstr, ERRMAX);
-	return -1;
-}
-
 static int
 fd2path(int fd, char *buf, uint n)
 {
@@ -69,59 +58,15 @@ fd2path(int fd, char *buf, uint n)
 	return 0;
 }
 
-/* rfork without RFPROC: replace this process's groups, as sysrfork does. */
-static int
-rforkgroups(Conn *c, ulong flag)
-{
-	Fgrp *ofg;
-	Pgrp *opg;
-	Rgrp *org;
-	Egrp *oeg;
-
-	if(waserror())
-		return syserr();
-	if((flag & (P9_RFFDG|P9_RFCFDG)) == (P9_RFFDG|P9_RFCFDG)
-	|| (flag & (P9_RFNAMEG|P9_RFCNAMEG)) == (P9_RFNAMEG|P9_RFCNAMEG)
-	|| (flag & (P9_RFENVG|P9_RFCENVG)) == (P9_RFENVG|P9_RFCENVG)
-	|| (flag & (P9_RFPROC|P9_RFMEM|P9_RFNOWAIT)) != 0)
-		error(Ebadarg);
-	if(flag & (P9_RFFDG|P9_RFCFDG)){
-		ofg = up->fgrp;
-		up->fgrp = dupfgrp(flag & P9_RFFDG ? ofg : nil);
-		closefgrp(ofg);
-	}
-	if(flag & (P9_RFNAMEG|P9_RFCNAMEG)){
-		opg = up->pgrp;
-		up->pgrp = newpgrp();
-		pgrpcpy(up->pgrp, opg, flag & P9_RFNAMEG ? RFNAMEG : 0);
-		closepgrp(opg);
-	}
-	if(flag & P9_RFREND){
-		org = up->rgrp;
-		up->rgrp = newrgrp();
-		closergrp(org);
-	}
-	if(flag & (P9_RFENVG|P9_RFCENVG)){
-		oeg = up->egrp;
-		up->egrp = newegrp();
-		if(flag & P9_RFENVG)
-			envcpy(up->egrp, oeg);
-		closeegrp(oeg);
-	}
-	if(flag & P9_RFNOMNT)
-		devmask(up->pgrp, 1, nomntdevs);
-	if(flag & P9_RFNOTEG)
-		up->noteid = up->pid;
-	poperror();
-	return 0;
-}
-
 static vlong
 badarg(void)
 {
 	kstrcpy(up->syserrstr, Ebadarg, ERRMAX);
 	return -1;
 }
+
+static vlong forkproc(Conn*, ulong, int*);
+static vlong execopen(char*, uchar*, int*);
 
 static vlong
 dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outfd)
@@ -232,11 +177,77 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 	case P9_SYS_RFORK:
 		if((ulong)q->a[0] & P9_RFPROC)
 			return forkproc(c, (ulong)q->a[0], outfd);
-		return rforkgroups(c, (ulong)q->a[0]);
+		return rforkgroups((ulong)q->a[0]);
 	default:
 		snprint(up->syserrstr, ERRMAX, "p9emu server: syscall %ud not implemented", q->nr);
 		return -1;
 	}
+}
+
+/*
+ * The child of an rfork, with a connection and a note socket. The
+ * client gets the other ends in ret_fd[0] and ret_fd[1], and forks a
+ * Linux process to use them.
+ */
+static vlong
+forkproc(Conn *c, ulong flag, int *ret_fd)
+{
+	Conn *nc;
+	int sv[2], nv[2];
+	vlong pid;
+
+	if(p9emu_sock_pair(sv) < 0){
+		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
+		return -1;
+	}
+	if(p9emu_sock_pair(nv) < 0){
+		close(sv[0]);
+		close(sv[1]);
+		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
+		return -1;
+	}
+	nc = newconn(sv[0]);
+	pid = forkchild(c, nc, flag);
+	if(pid < 0){
+		close(sv[0]);
+		close(sv[1]);
+		close(nv[0]);
+		close(nv[1]);
+		return -1;
+	}
+	if(notestart(nc, nv[0]) < 0){
+		close(nv[1]);
+		nv[1] = -1;
+	}
+	startconn(nc);
+	ret_fd[0] = sv[1];
+	ret_fd[1] = nv[1];
+	return pid;
+}
+
+static int
+putfd(void *a, uchar *p, long n)
+{
+	return p9emu_fd_write_all(*(int*)a, p, n);
+}
+
+/* Copy the image of an exec into a memfd, for the client to load. */
+static vlong
+execopen(char *name, uchar *buf, int *ret_fd)
+{
+	int fd;
+
+	fd = p9emu_memfd("p9emu-exec");
+	if(fd < 0){
+		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
+		return -1;
+	}
+	if(execread(name, buf, putfd, &fd) < 0){
+		close(fd);
+		return -1;
+	}
+	*ret_fd = fd;
+	return 0;
 }
 
 /* Send the reply, with the fds that are not -1. The reply closes them. */
@@ -292,83 +303,6 @@ hello(Conn *c)
 	}
 	nofd[0] = nofd[1] = -1;
 	return reply(c, up->pid, 0, nofd);
-}
-
-/*
- * The namespace and environment that processes started from Linux copy,
- * if a process set them with "bootns" in its ctl file. Else they copy
- * bootproc's.
- */
-static struct {
-	QLock	lk;
-	Pgrp	*pgrp;
-	Egrp	*egrp;
-	Chan	*slash;
-	Chan	*dot;
-} bootns;
-
-/* Make the namespace and environment of p the ones later clients copy. */
-void
-setbootns(Proc *p)
-{
-	Pgrp *pg, *opg;
-	Egrp *eg, *oeg;
-	Chan *slash, *dot, *oslash, *odot;
-
-	pg = newpgrp();
-	pgrpcpy(pg, p->pgrp, RFNAMEG);
-	eg = newegrp();
-	envcpy(eg, p->egrp);
-	slash = cclone(p->slash);
-	dot = cclone(p->dot);
-	qlock(&bootns.lk);
-	opg = bootns.pgrp;
-	oeg = bootns.egrp;
-	oslash = bootns.slash;
-	odot = bootns.dot;
-	bootns.pgrp = pg;
-	bootns.egrp = eg;
-	bootns.slash = slash;
-	bootns.dot = dot;
-	qunlock(&bootns.lk);
-	if(opg != nil){
-		closepgrp(opg);
-		closeegrp(oeg);
-		cclose(oslash);
-		cclose(odot);
-	}
-}
-
-/* A process started from Linux: a copy of the boot namespace. */
-static Proc*
-newbootchild(Conn *c)
-{
-	Proc *p;
-
-	p = newproc();
-	p->fgrp = dupfgrp(nil);
-	p->rgrp = newrgrp();
-	p->pgrp = newpgrp();
-	p->egrp = newegrp();
-	qlock(&bootns.lk);
-	if(bootns.pgrp != nil){
-		pgrpcpy(p->pgrp, bootns.pgrp, RFNAMEG);
-		envcpy(p->egrp, bootns.egrp);
-		p->slash = cclone(bootns.slash);
-		p->dot = cclone(bootns.dot);
-	}else{
-		pgrpcpy(p->pgrp, bootproc->pgrp, RFNAMEG);
-		envcpy(p->egrp, bootproc->egrp);
-		p->slash = cclone(bootproc->slash);
-		p->dot = cclone(bootproc->dot);
-	}
-	qunlock(&bootns.lk);
-	p->arg = c;
-	p->sess = mallocz(sizeof *p->sess, 1);
-	if(p->sess == nil)
-		panic("no memory for a session");
-	p->sess->ref = 1;
-	return p;
 }
 
 static int nconn;	/* connections that have not ended */

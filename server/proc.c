@@ -7,13 +7,15 @@
 #include "error.h"
 
 #include "lib/p9sys.h"
-#include "lib/sock.h"
 #include "server.h"
 
 enum {
 	Maxexec = 256*1024*1024,	/* largest binary exec reads */
 	Execio = 8192,
 };
+
+/* The process that booted the server. New processes copy its namespace. */
+Proc *bootproc;
 
 /* Guards the parent, child and wait fields of every Proc. */
 static Lock waitlk;
@@ -65,16 +67,13 @@ setgroups(Conn *nc, Proc *p, ulong flag)
 }
 
 /*
- * Make the child process, a connection and a note socket for it. The
- * parent's client gets the other ends in ret_fd[0] and ret_fd[1], and
- * forks a Linux process to use them.
+ * Make the child of an rfork with RFPROC, as sysrfork does, in the new
+ * connection nc. The transport starts it. Returns the pid, or -1.
  */
 vlong
-forkproc(Conn *c, ulong flag, int *ret_fd)
+forkchild(Conn *c, Conn *nc, ulong flag)
 {
-	Conn *nc;
 	Proc *p;
-	int sv[2], nv[2];
 
 	if((flag & (P9_RFFDG|P9_RFCFDG)) == (P9_RFFDG|P9_RFCFDG)
 	|| (flag & (P9_RFNAMEG|P9_RFCNAMEG)) == (P9_RFNAMEG|P9_RFCNAMEG)
@@ -82,31 +81,11 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 		kstrcpy(up->syserrstr, Ebadarg, ERRMAX);
 		return -1;
 	}
-	if(p9emu_sock_pair(sv) < 0){
-		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
-		return -1;
-	}
-	if(p9emu_sock_pair(nv) < 0){
-		close(sv[0]);
-		close(sv[1]);
-		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
-		return -1;
-	}
 	p = newproc();
-	nc = newconn(sv[0]);
-	if(waserror()){
-		close(sv[0]);
-		close(sv[1]);
-		close(nv[0]);
-		close(nv[1]);
+	if(waserror())
 		return syserr();
-	}
 	setgroups(nc, p, flag);
 	poperror();
-	if(notestart(nc, nv[0]) < 0){
-		close(nv[1]);
-		nv[1] = -1;
-	}
 
 	nc->proc = p;
 	p->arg = nc;
@@ -139,38 +118,29 @@ forkproc(Conn *c, ulong flag, int *ret_fd)
 	}
 	unlock(&waitlk);
 	procadd(nc);
-	startconn(nc);
-	ret_fd[0] = sv[1];
-	ret_fd[1] = nv[1];
 	return p->pid;
 }
 
 /*
- * Copy the file that name resolves to into a memfd, for the client to
- * load. This changes nothing in the process: exec can still fail.
+ * Read the file that name resolves to, and give it to put in pieces of
+ * at most Execio bytes, with buf to hold them. This changes nothing in
+ * the process: exec can still fail.
  */
 vlong
-execopen(char *name, uchar *buf, int *ret_fd)
+execread(char *name, uchar *buf, int (*put)(void*, uchar*, long), void *arg)
 {
 	Conn *cn = up->arg;
 	Chan *volatile c;
-	volatile int fd;
 	vlong off;
 	long n;
 
 	c = nil;
-	fd = -1;
 	if(waserror()){
 		if(c != nil)
 			cclose(c);
-		if(fd >= 0)
-			close(fd);
 		return syserr();
 	}
 	c = namec(name, Aopen, OEXEC, 0);
-	fd = p9emu_memfd("p9emu-exec");
-	if(fd < 0)
-		error(Enovmem);
 	memset(cn->nhdr, 0, sizeof cn->nhdr);
 	for(off = 0;; off += n){
 		n = devtab[c->type]->read(c, buf, Execio, off);
@@ -180,7 +150,7 @@ execopen(char *name, uchar *buf, int *ret_fd)
 			memmove(cn->nhdr, buf, n < sizeof cn->nhdr ? n : sizeof cn->nhdr);
 		if(off + n > Maxexec)
 			error(Etoobig);
-		if(p9emu_fd_write_all(fd, buf, n) < 0)
+		if(put(arg, buf, n) < 0)
 			error(Eio);
 	}
 	poperror();
@@ -188,7 +158,6 @@ execopen(char *name, uchar *buf, int *ret_fd)
 	if(cn->ntext != nil)
 		cclose(cn->ntext);
 	cn->ntext = c;
-	*ret_fd = fd;
 	return 0;
 }
 
@@ -394,4 +363,136 @@ fdprint(Chan *c, int fd, char *s, int ns)
 		fd, &"r w rw"[(c->mode&3)<<1], devtab[c->type]->dc, c->dev,
 		c->qid.path, c->qid.vers, c->qid.type, c->iounit, c->offset,
 		c->path != nil ? c->path->s : "?");
+}
+
+/* Put the error of a failed call into up->syserrstr, as the wrappers do. */
+int
+syserr(void)
+{
+	kstrcpy(up->syserrstr, up->errstr, ERRMAX);
+	return -1;
+}
+
+/* rfork without RFPROC: replace this process's groups, as sysrfork does. */
+int
+rforkgroups(ulong flag)
+{
+	Fgrp *ofg;
+	Pgrp *opg;
+	Rgrp *org;
+	Egrp *oeg;
+
+	if(waserror())
+		return syserr();
+	if((flag & (P9_RFFDG|P9_RFCFDG)) == (P9_RFFDG|P9_RFCFDG)
+	|| (flag & (P9_RFNAMEG|P9_RFCNAMEG)) == (P9_RFNAMEG|P9_RFCNAMEG)
+	|| (flag & (P9_RFENVG|P9_RFCENVG)) == (P9_RFENVG|P9_RFCENVG)
+	|| (flag & (P9_RFPROC|P9_RFMEM|P9_RFNOWAIT)) != 0)
+		error(Ebadarg);
+	if(flag & (P9_RFFDG|P9_RFCFDG)){
+		ofg = up->fgrp;
+		up->fgrp = dupfgrp(flag & P9_RFFDG ? ofg : nil);
+		closefgrp(ofg);
+	}
+	if(flag & (P9_RFNAMEG|P9_RFCNAMEG)){
+		opg = up->pgrp;
+		up->pgrp = newpgrp();
+		pgrpcpy(up->pgrp, opg, flag & P9_RFNAMEG ? RFNAMEG : 0);
+		closepgrp(opg);
+	}
+	if(flag & P9_RFREND){
+		org = up->rgrp;
+		up->rgrp = newrgrp();
+		closergrp(org);
+	}
+	if(flag & (P9_RFENVG|P9_RFCENVG)){
+		oeg = up->egrp;
+		up->egrp = newegrp();
+		if(flag & P9_RFENVG)
+			envcpy(up->egrp, oeg);
+		closeegrp(oeg);
+	}
+	if(flag & P9_RFNOMNT)
+		devmask(up->pgrp, 1, nomntdevs);
+	if(flag & P9_RFNOTEG)
+		up->noteid = up->pid;
+	poperror();
+	return 0;
+}
+
+/*
+ * The namespace and environment that processes started from Linux copy,
+ * if a process set them with "bootns" in its ctl file. Else they copy
+ * bootproc's.
+ */
+static struct {
+	QLock	lk;
+	Pgrp	*pgrp;
+	Egrp	*egrp;
+	Chan	*slash;
+	Chan	*dot;
+} bootns;
+
+/* Make the namespace and environment of p the ones later clients copy. */
+void
+setbootns(Proc *p)
+{
+	Pgrp *pg, *opg;
+	Egrp *eg, *oeg;
+	Chan *slash, *dot, *oslash, *odot;
+
+	pg = newpgrp();
+	pgrpcpy(pg, p->pgrp, RFNAMEG);
+	eg = newegrp();
+	envcpy(eg, p->egrp);
+	slash = cclone(p->slash);
+	dot = cclone(p->dot);
+	qlock(&bootns.lk);
+	opg = bootns.pgrp;
+	oeg = bootns.egrp;
+	oslash = bootns.slash;
+	odot = bootns.dot;
+	bootns.pgrp = pg;
+	bootns.egrp = eg;
+	bootns.slash = slash;
+	bootns.dot = dot;
+	qunlock(&bootns.lk);
+	if(opg != nil){
+		closepgrp(opg);
+		closeegrp(oeg);
+		cclose(oslash);
+		cclose(odot);
+	}
+}
+
+/* A process started from Linux: a copy of the boot namespace. */
+Proc*
+newbootchild(Conn *c)
+{
+	Proc *p;
+
+	p = newproc();
+	p->fgrp = dupfgrp(nil);
+	p->rgrp = newrgrp();
+	p->pgrp = newpgrp();
+	p->egrp = newegrp();
+	qlock(&bootns.lk);
+	if(bootns.pgrp != nil){
+		pgrpcpy(p->pgrp, bootns.pgrp, RFNAMEG);
+		envcpy(p->egrp, bootns.egrp);
+		p->slash = cclone(bootns.slash);
+		p->dot = cclone(bootns.dot);
+	}else{
+		pgrpcpy(p->pgrp, bootproc->pgrp, RFNAMEG);
+		envcpy(p->egrp, bootproc->egrp);
+		p->slash = cclone(bootproc->slash);
+		p->dot = cclone(bootproc->dot);
+	}
+	qunlock(&bootns.lk);
+	p->arg = c;
+	p->sess = mallocz(sizeof *p->sess, 1);
+	if(p->sess == nil)
+		panic("no memory for a session");
+	p->sess->ref = 1;
+	return p;
 }

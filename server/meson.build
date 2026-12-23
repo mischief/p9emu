@@ -20,13 +20,28 @@ dt_kern = static_library('dtkern', dt_kern_src,
   override_options: dt_opts,
 )
 
-p9emu_server = executable('p9emu-server', 'main.c', 'conn.c', 'devproc.c', 'devsd.c', 'gui-sdl.c', 'devaudio.c', 'srvmirror.c', 'term.c', 'devtab.c', 'host.c', 'note.c', 'proc.c',
+# The kernel side of the server, without the socket transport: an
+# embedder links it with its own conn.c, notesock.c and main.c.
+srv_core_args = srv_args + ['-DP9EMU_CPUTYPE="' + p9_cputype + '"'] + p9_guest_args
+p9emu_srvcore = static_library('p9emusrv', 'boot.c', 'devproc.c', 'devsd.c', 'gui-sdl.c',
+  'devaudio.c', 'term.c', 'devtab.c', 'host.c', 'note.c', 'proc.c',
   include_directories: [p9emu_inc, dt_inc],
-  c_args: srv_args + ['-DP9EMU_LIB="' + (get_option('prefix') / get_option('datadir') / 'p9emu') + '"',
-    '-DP9EMU_SRCLIB="' + (meson.project_source_root() / 'rc') + '"',
-    '-DP9EMU_CPUTYPE="' + p9_cputype + '"'],
+  c_args: srv_core_args,
   override_options: srv_opts,
-  link_with: [dt_kern, dt_libip, dt_libsec, dt_libdraw, dt_libc, libp9emu],
+)
+p9emu_srvcore_dep = declare_dependency(
+  link_with: [p9emu_srvcore, dt_kern, dt_libip, dt_libsec, dt_libdraw, dt_libc],
+  include_directories: [include_directories('.'), p9emu_inc, dt_inc],
+  compile_args: srv_args + p9_guest_args,
+  dependencies: [dependency('threads'), dependency('sdl2')],
+)
+
+p9emu_server = executable('p9emu-server', 'main.c', 'conn.c', 'notesock.c', 'srvmirror.c',
+  include_directories: [p9emu_inc, dt_inc],
+  c_args: srv_core_args + ['-DP9EMU_LIB="' + (get_option('prefix') / get_option('datadir') / 'p9emu') + '"',
+    '-DP9EMU_SRCLIB="' + (meson.project_source_root() / 'rc') + '"'],
+  override_options: srv_opts,
+  link_with: [p9emu_srvcore, dt_kern, dt_libip, dt_libsec, dt_libdraw, dt_libc, libp9emu],
   dependencies: [dependency('threads'), dependency('sdl2')],
   install: true,
 )

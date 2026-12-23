@@ -4,3 +4,5 @@ option('p9root', type: 'string', value: '',
   description: '9front root tree (with amd64/bin) for the run tests')
 option('trap', type: 'combo', choices: ['auto', 'sud', 'seccomp'], value: 'auto',
   description: 'How the client catches Plan 9 syscalls: syscall user dispatch or a seccomp filter. auto is sud on x86_64, seccomp on aarch64')
+option('guest', type: 'combo', choices: ['host', 'arm64'], value: 'host',
+  description: 'The CPU of the Plan 9 binaries. Other than host, the server is for an interpreter, and the client is not built')

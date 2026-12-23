@@ -68,6 +68,13 @@ if host_machine.cpu_family() not in p9_cputypes
 endif
 p9_cputype = p9_cputypes[host_machine.cpu_family()]
 
+# A server for an interpreter: the guest's a.out layout and cputype.
+p9_guest_args = []
+if get_option('guest') == 'arm64'
+  p9_guest_args = ['-DP9EMU_GUEST_ARM64=1']
+endif
+p9_client = get_option('guest') == 'host'
+
 p9_compat = []
 if not meson.get_compiler('c').has_function('strlcpy', prefix: '#include <string.h>',
     args: '-D_GNU_SOURCE')
@@ -89,10 +96,12 @@ subdir('third_party/drawterm')
 subdir('lib')
 subdir('rc')
 subdir('server')
-subdir('src')
+if p9_client
+  subdir('src')
+endif
 subdir('man')
 
-if get_option('tests')
+if get_option('tests') and p9_client
   subdir('test')
   subdir('fuzz')
 endif
