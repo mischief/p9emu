@@ -378,7 +378,12 @@ sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 		             : fail_str(p,
 		                        "p9emu: rfork reply has no connection");
 	}
+	const int rfmem = (flag & P9_RFMEM) != 0;
+	if (rfmem)
+		p9emu_mem_fork_begin(p);
 	const pid_t k = fork();
+	if (k != 0 && rfmem)
+		p9emu_mem_fork_end(p, k);
 	if (k < 0) {
 		close_fds(cfd, copy);
 		return fail_str(p, "p9emu: fork failed");

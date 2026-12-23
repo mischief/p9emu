@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include "lib/p9sys.h"
 
@@ -162,6 +163,8 @@ void p9emu_note_block(void);
 int p9emu_mem_share(struct p9emu_proc *p);
 int p9emu_mem_snapshot(const struct p9emu_proc *p);
 int p9emu_mem_use(struct p9emu_proc *p, int fd);
+void p9emu_mem_fork_begin(const struct p9emu_proc *p);
+void p9emu_mem_fork_end(const struct p9emu_proc *p, pid_t child);
 uint64_t p9emu_mem_brk(const struct p9emu_proc *p);
 int p9emu_mem_setbrk(struct p9emu_proc *p, uint64_t want);
 int64_t p9emu_semacquire(struct p9emu_proc *p, int32_t *addr, int block,

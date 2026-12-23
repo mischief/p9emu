@@ -19,7 +19,7 @@ ninep = executable('ninep', 'ninep.c')
 run_sh = files('run.sh')
 foreach t : ['cat-stdin', 'cat-file', 'cat-missing', 'echo', 'ls-root', 'rc-pipe',
     'rc-status', 'wait-times', 'bind-exec', 'bind-private', 'rfork-n', 'union', 'env-boot', 'env-group', 'env-private', 'env-large', 'eqlock-note', 'root-mtpt', 'boot-int', 'bootfile', 'bootns', 'title', 'intr', 'ctl', 'dbg', 'broken', 'nsec', 'audio', 'srv-mirror', 'acid', 'udp', 'announce-addr', 'autostart', 'bin-name', 'draw-term', 'ppid', 'nomnt',
-    'note-pipe', 'note-sigint', 'note-cc', 'srv', 'shr', 'tty-cons', 'dup', 'proc-ps', 'proc-kill', 'threads',
+    'note-pipe', 'note-sigint', 'note-cc', 'srv', 'shr', 'tty-cons', 'dup', 'proc-ps', 'proc-kill', 'threads', 'fork-copy',
     'newns', 'srv-boot', 'boot', 'daemon-pipe', 'plumb', 'webfs', 'draw']
   test('run-' + t, run_sh,
     args: [t, p9emu_exe.full_path(), p9emu_server.full_path(), get_option('p9root')],

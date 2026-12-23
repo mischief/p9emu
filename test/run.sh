@@ -445,6 +445,12 @@ threads)
 	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c threads.c && ${O}l -o threads threads.$O && ./threads") || exit 1
 	[ "$(echo $out)" = "counter 4000 pids differ 1 child 1 [] private 1" ] || { echo "$out"; exit 1; }
 	;;
+fork-copy)
+	# A fork without RFMEM copies the memory of one moment.
+	cp "$(dirname "$0")/p9/forkcopy.c" "$tmp/forkcopy.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c forkcopy.c && ${O}l -o forkcopy forkcopy.$O && ./forkcopy") || exit 1
+	[ "$out" = "torn 0" ] || { echo "$out"; exit 1; }
+	;;
 draw)
 	# devdraw on SDL's dummy screen: draw, read back, and mouse input.
 	cp "$(dirname "$0")/p9/draw.c" "$tmp/draw.c" || exit 1
