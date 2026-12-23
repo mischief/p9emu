@@ -9,6 +9,12 @@
 #include "lib/sock.h"
 #include "server.h"
 
+/* A server for an interpreter runs the interpreter's binaries. */
+#ifdef P9EMU_GUEST_ARM64
+#undef P9EMU_CPUTYPE
+#define P9EMU_CPUTYPE "arm64"
+#endif
+
 char *argv0;
 
 static void

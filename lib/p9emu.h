@@ -11,12 +11,20 @@
 /*
  * Plan 9 a.out with a 64-bit entry: a 32-byte big-endian header, then the
  * entry. The magic, text address and data alignment are as in sysexec.
+ * The guest is the host CPU, unless an interpreter sets P9EMU_GUEST_*.
  */
+#if !defined(P9EMU_GUEST_AMD64) && !defined(P9EMU_GUEST_ARM64)
 #if defined(__x86_64__)
+#define P9EMU_GUEST_AMD64 1
+#elif defined(__aarch64__)
+#define P9EMU_GUEST_ARM64 1
+#endif
+#endif
+#if defined(P9EMU_GUEST_AMD64)
 #define P9_MAGIC 0x8a97u /* S_MAGIC */
 #define P9_UTZERO UINT64_C(0x200000)
 #define P9_DATA_ALIGN UINT64_C(0x1fffff)
-#elif defined(__aarch64__)
+#elif defined(P9EMU_GUEST_ARM64)
 #define P9_MAGIC 0x8c47u /* R_MAGIC */
 #define P9_UTZERO UINT64_C(0x10000)
 #define P9_DATA_ALIGN UINT64_C(0xffff)
