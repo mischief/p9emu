@@ -16,10 +16,10 @@ typedef struct Conn Conn;
 struct Conn {
 	int fd;
 
-	/* The note socket, and its thread that reads interrupt requests. */
+	/* The note socket. The note loop reads its interrupt requests. */
 	int notefd;
-	pthread_t notethr;
-	int hasnotethr;
+	int notewatched;	/* in the note loop's epoll set */
+	int noteunwatched;	/* the note loop let go of it, under noteloop.lk */
 	pthread_t thr;	/* runs the requests */
 	Lock notelk;
 	int insyscall;	/* under notelk, with curseq and intrseq */

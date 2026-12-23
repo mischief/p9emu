@@ -5,6 +5,7 @@
  */
 #include "u.h"
 #include <signal.h>
+#include <sys/epoll.h>
 #include <sys/socket.h>
 #include "lib.h"
 #include "dat.h"
@@ -80,18 +81,47 @@ interrupt(Conn *c)
 	pthread_kill(c->thr, SIGUSR2);
 }
 
-static void*
-noteproc(void *v)
+/*
+ * One thread reads the note sockets of all connections. It is the
+ * only reader, and it alone removes a socket from the epoll set.
+ */
+static struct {
+	pthread_once_t once;
+	int ep;
+	pthread_mutex_t lk;
+	pthread_cond_t cond;
+} noteloop = {
+	.once = PTHREAD_ONCE_INIT,
+	.ep = -1,
+	.lk = PTHREAD_MUTEX_INITIALIZER,
+	.cond = PTHREAD_COND_INITIALIZER,
+};
+
+/* The client is gone, or notestop shut the socket. */
+static void
+notehangup(Conn *c)
 {
-	Conn *c;
+	lock(&c->notelk);
+	c->clientgone = 1;
+	if(c->insyscall && !c->notestopping)
+		interrupt(c);
+	unlock(&c->notelk);
+	wakeup(&c->stopr);
+}
+
+/* Read the requests that wait. Return 0 when the socket is done. */
+static int
+notedrain(Conn *c)
+{
 	struct p9emu_wire_intr in;
 	ssize_t n;
 
-	c = v;
 	for(;;){
-		n = recv(c->notefd, &in, sizeof in, 0);
+		n = recv(c->notefd, &in, sizeof in, MSG_DONTWAIT);
 		if(n < 0 && errno == EINTR)
 			continue;
+		if(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+			return 1;
 		if(n != sizeof in)
 			break;
 		if(in.flags & P9EMU_WIRE_IKILLSESS){
@@ -104,22 +134,63 @@ noteproc(void *v)
 			interrupt(c);
 		unlock(&c->notelk);
 	}
-	/* The client is gone: stop the request that waits for it. */
-	if(n != 0 && errno != ECONNRESET)
-		return nil;
-	lock(&c->notelk);
-	c->clientgone = 1;
-	if(c->insyscall && !c->notestopping)
-		interrupt(c);
-	unlock(&c->notelk);
-	wakeup(&c->stopr);
+	if(n == 0 || errno == ECONNRESET)
+		notehangup(c);
+	return 0;
+}
+
+static void*
+noteloopproc(void *v)
+{
+	struct epoll_event ev[64];
+	Conn *c;
+	int i, n;
+
+	USED(v);
+	for(;;){
+		n = epoll_wait(noteloop.ep, ev, nelem(ev), -1);
+		if(n < 0){
+			if(errno == EINTR)
+				continue;
+			panic("note loop: epoll_wait: %s", strerror(errno));
+		}
+		for(i = 0; i < n; i++){
+			c = ev[i].data.ptr;
+			if(notedrain(c))
+				continue;
+			/* After this, the loop does not touch c again. */
+			epoll_ctl(noteloop.ep, EPOLL_CTL_DEL, c->notefd, nil);
+			pthread_mutex_lock(&noteloop.lk);
+			c->noteunwatched = 1;
+			pthread_cond_broadcast(&noteloop.cond);
+			pthread_mutex_unlock(&noteloop.lk);
+		}
+	}
 	return nil;
+}
+
+static void
+noteloopinit(void)
+{
+	pthread_t t;
+
+	noteloop.ep = epoll_create1(EPOLL_CLOEXEC);
+	if(noteloop.ep < 0)
+		return;
+	if(pthread_create(&t, nil, noteloopproc, nil) != 0){
+		close(noteloop.ep);
+		noteloop.ep = -1;
+		return;
+	}
+	pthread_setname_np(t, "p9emu-note");
+	pthread_detach(t);
 }
 
 /* The client sent its note socket. */
 int
 notestart(Conn *c, int fd)
 {
+	struct epoll_event ev;
 	int i;
 
 	if(c->notefd >= 0 || fd < 0){
@@ -128,17 +199,22 @@ notestart(Conn *c, int fd)
 		kstrcpy(up->syserrstr, Ebadarg, ERRMAX);
 		return -1;
 	}
-	/* Set notefd first: the note thread reads it as soon as it starts. */
+	pthread_once(&noteloop.once, noteloopinit);
+	/* Set notefd first: the note loop reads it as soon as it is added. */
 	lock(&c->notelk);
 	c->notefd = fd;
 	unlock(&c->notelk);
-	if(pthread_create(&c->notethr, nil, noteproc, c) != 0){
+	ev.events = EPOLLIN | EPOLLRDHUP;
+	ev.data.ptr = c;
+	if(noteloop.ep < 0 || epoll_ctl(noteloop.ep, EPOLL_CTL_ADD, fd, &ev) < 0){
+		lock(&c->notelk);
 		c->notefd = -1;
+		unlock(&c->notelk);
 		close(fd);
 		kstrcpy(up->syserrstr, Enovmem, ERRMAX);
 		return -1;
 	}
-	c->hasnotethr = 1;
+	c->notewatched = 1;
 	lock(&c->notelk);
 	for(i = 0; i < c->nearly; i++){
 		send(fd, c->early[i], strlen(c->early[i]), MSG_DONTWAIT|MSG_NOSIGNAL);
@@ -151,6 +227,10 @@ notestart(Conn *c, int fd)
 	return 0;
 }
 
+/*
+ * The shutdown makes the note loop read end of file and let go of c.
+ * Wait for that, so that the loop does not use c after it is freed.
+ */
 void
 notestop(Conn *c)
 {
@@ -162,8 +242,12 @@ notestop(Conn *c)
 	c->notestopping = 1;
 	unlock(&c->notelk);
 	shutdown(c->notefd, SHUT_RDWR);
-	if(c->hasnotethr)
-		pthread_join(c->notethr, nil);
+	if(c->notewatched){
+		pthread_mutex_lock(&noteloop.lk);
+		while(!c->noteunwatched)
+			pthread_cond_wait(&noteloop.cond, &noteloop.lk);
+		pthread_mutex_unlock(&noteloop.lk);
+	}
 	close(c->notefd);
 	c->notefd = -1;
 }
