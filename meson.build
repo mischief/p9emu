@@ -3,6 +3,7 @@ project('p9emu', 'c',
   license: 'ISC',
   meson_version: '>=1.1',
   default_options: [
+    'buildtype=debugoptimized',
     'c_std=c17',
     'warning_level=3',
     'werror=true',

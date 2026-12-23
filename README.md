@@ -27,6 +27,10 @@ meson compile -C build
 meson install -C build    # optional
 ```
 
+The default build type is `debugoptimized`: `-O2` with debug
+information. Use `--buildtype=debug` for `-O0`. `-Dtests=false` skips
+the test suite and the fuzz targets.
+
 The programs are `build/src/p9emu` and `build/server/p9emu-server`.
 The commands below use `p9emu`; from the build tree, use
 `build/src/p9emu`.
