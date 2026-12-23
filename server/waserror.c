@@ -13,13 +13,13 @@ pwaserror(void)
 	return &up->errlab[up->nerrlab++];
 }
 
-void
+_Noreturn void
 nexterror(void)
 {
 	longjmp(up->errlab[--up->nerrlab].buf, 1);
 }
 
-void
+_Noreturn void
 error(char *e)
 {
 	kstrcpy(up->errstr, e, ERRMAX);
