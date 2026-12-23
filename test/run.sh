@@ -312,14 +312,17 @@ nsec)
 	[ "$out" = "step 1" ] || { echo "$out"; exit 1; }
 	;;
 broken)
-	# A fault with no note handler: Broken until kill, as on 9front.
+	# A fault with no note handler, or a handler returning NDFLT: Broken
+	# until kill, as on 9front.
 	cp "$(dirname "$0")/p9/broken.c" "$tmp/broken.c" || exit 1
 	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c broken.c && ${O}l -o broken broken.$O && ./broken") || exit 1
 	exp="state Broken
 regs 1 pc in crash 1
 mem 5
 after note 1
-oldest gone 1"
+oldest gone 1
+ndflt state Broken
+ndflt regs 1 pc in crash 1"
 	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
 	;;
 udp)

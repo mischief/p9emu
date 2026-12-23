@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: ISC
-/* A fault with no note handler leaves the process Broken until kill. */
+/*
+ * A fault leaves the process Broken until kill: with no note handler, and
+ * with a handler that returns NDFLT for the trap note.
+ */
 #include <u.h>
 #include <libc.h>
 #include <ureg.h>
@@ -27,6 +30,35 @@ crash(void)
 		sysfatal("fork: %r");
 	case 0:
 		flag = 5;
+		*(volatile int*)nil = 1;
+		exits("not reached");
+	}
+	if((w = wait()) == nil || w->pid != pid)
+		sysfatal("wait: %r");
+	if(strstr(w->msg, "sys: trap: fault write addr=0x0") == nil)
+		print("wait %s\n", w->msg);
+	free(w);
+	return pid;
+}
+
+static void
+ndflt(void *v, char *s)
+{
+	noted(NDFLT);
+}
+
+/* The pid of a child whose handler returns NDFLT after a fault. */
+int
+crashndflt(void)
+{
+	Waitmsg *w;
+	int pid;
+
+	switch(pid = fork()){
+	case -1:
+		sysfatal("fork: %r");
+	case 0:
+		notify(ndflt);
 		*(volatile int*)nil = 1;
 		exits("not reached");
 	}
@@ -97,5 +129,24 @@ main(void)
 	for(i = 1; i < 5; i++)
 		if(!gone(pid[i]))
 			print("pid %d not gone\n", i);
+
+	i = crashndflt();
+	fd = procfd(i, "status", OREAD);
+	n = read(fd, buf, sizeof buf - 1);
+	close(fd);
+	buf[n > 0 ? n : 0] = 0;
+	n = tokenize(buf, f, nelem(f));
+	print("ndflt state %s\n", n > 2 ? f[2] : "short");
+
+	fd = procfd(i, "regs", OREAD);
+	n = read(fd, &u, sizeof u);
+	close(fd);
+	print("ndflt regs %d pc in crash %d\n", n == sizeof u,
+		u.pc >= (uintptr)crashndflt && u.pc < (uintptr)gone);
+	fd = procfd(i, "ctl", OWRITE);
+	write(fd, "kill", 4);
+	close(fd);
+	if(!gone(i))
+		print("ndflt not gone\n");
 	exits(nil);
 }

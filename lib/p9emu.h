@@ -95,6 +95,8 @@ struct p9emu_proc {
 	uint64_t notify;      /* handler from notify(2), or 0 */
 	int notified;         /* the handler runs */
 	uint64_t noteureg;    /* Ureg of the running handler */
+	int trappending;      /* the queued note is a trap note */
+	int lasttrap;         /* the note just delivered is a trap note */
 	int nnote;
 	char note[P9_NNOTE][P9_ERRMAX];
 	char lastnote[P9_ERRMAX];

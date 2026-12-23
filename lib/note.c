@@ -231,6 +231,8 @@ p9emu_note_deliver(struct p9emu_proc *p, void *ctx)
 	p->nnote--;
 	memmove(p->note[0], p->note[1], (size_t)p->nnote * P9_ERRMAX);
 	(void)strlcpy(p->lastnote, msg, sizeof(p->lastnote));
+	p->lasttrap = p->trappending;
+	p->trappending = 0;
 	if (p->notify == 0)
 		p9emu_exits(p, msg);
 
@@ -284,8 +286,21 @@ p9emu_noted(struct p9emu_proc *p, void *ctx, int32_t arg)
 		arch_set_arg_sp(uc, nureg, sp);
 		break;
 	}
-	default:
-		p9emu_exits(p, p->lastnote);
+	case NDFLT:
+		if (!p->lasttrap)
+			p9emu_exits(p, p->lastnote);
+		/* fall through */
+	default: {
+		/* A bad argument is a bug, so treat it as an NDebug note. */
+		char buf[P9_ERRMAX + 32];
+
+		arch_from_ureg(uc, u);
+		arch_fp_restore(uc);
+		(void)snprintf(buf, sizeof(buf), "%u: suicide: %s\n",
+		               p->pid, p->lastnote);
+		p9emu_pprint(p, buf);
+		broken(p, uc, p->lastnote);
+	}
 	}
 	arch_fp_restore(uc);
 	p->notified = 0;
@@ -403,7 +418,7 @@ on_fault(int sig, siginfo_t *si, void *ctx)
 		broken(p, uc, msg);
 	}
 	p->nnote = 0;
-	(void)queue(p, msg, 1);
+	p->trappending = queue(p, msg, 1);
 	p9emu_note_deliver(p, uc);
 }
 
