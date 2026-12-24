@@ -323,7 +323,8 @@ note 0
 after note 1
 oldest gone 1
 ndflt state Broken
-ndflt regs 1 pc in crash 1"
+ndflt regs 1 pc in crash 1
+alarm state Broken"
 	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
 	;;
 udp)

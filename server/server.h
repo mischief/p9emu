@@ -23,6 +23,7 @@ struct Conn {
 	pthread_t thr;	/* runs the requests */
 	Lock notelk;
 	int insyscall;	/* under notelk, with curseq and intrseq */
+	int nointr;	/* under notelk: Broken, its groups closed */
 	ulong curseq;
 	ulong intrseq;
 	char *psstate;	/* syscall name while insyscall, for /proc status */

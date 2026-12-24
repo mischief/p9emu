@@ -8,6 +8,7 @@
 #include <ureg.h>
 
 int flag;
+int ndfltalarm;	/* ms: an alarm that comes while the child is Broken */
 
 int
 procfd(int pid, char *file, int mode)
@@ -59,6 +60,8 @@ crashndflt(void)
 		sysfatal("fork: %r");
 	case 0:
 		notify(ndflt);
+		if(ndfltalarm)
+			alarm(ndfltalarm);
 		*(volatile int*)nil = 1;
 		exits("not reached");
 	}
@@ -152,5 +155,21 @@ main(void)
 	close(fd);
 	if(!gone(i))
 		print("ndflt not gone\n");
+
+	/* The alarm makes the Broken client interrupt its request. */
+	ndfltalarm = 200;
+	i = crashndflt();
+	sleep(500);
+	fd = procfd(i, "status", OREAD);
+	n = read(fd, buf, sizeof buf - 1);
+	close(fd);
+	buf[n > 0 ? n : 0] = 0;
+	n = tokenize(buf, f, nelem(f));
+	print("alarm state %s\n", n > 2 ? f[2] : "short");
+	fd = procfd(i, "ctl", OWRITE);
+	write(fd, "kill", 4);
+	close(fd);
+	if(!gone(i))
+		print("alarm not gone\n");
 	exits(nil);
 }

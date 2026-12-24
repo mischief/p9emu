@@ -20,6 +20,9 @@
 void
 conninterrupt(Conn *c)
 {
+	/* A Broken process takes no notes, and its rgrp is gone. */
+	if(c->nointr)
+		return;
 	c->proc->notepending = 1;
 	procinterrupt(c->proc);
 	pthread_kill(c->thr, SIGUSR2);

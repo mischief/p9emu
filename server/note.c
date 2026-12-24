@@ -21,24 +21,27 @@ void
 procinterrupt(Proc *p)
 {
 	Rendez *r;
+	Rgrp *rg;
 	Proc **l;
 
 	if(p->state == Queueing && eqlockinterrupt(p))
 		return;
 
 	/* A rendezvous: take p off the tag list, as 9front's postnote does. */
-	lock(p->rgrp);
-	if(p->state == Rendezvous){
-		for(l = &REND(p->rgrp, (uintptr)p->rendtag); *l != nil; l = &(*l)->rendhash)
-			if(*l == p){
-				*l = p->rendhash;
-				p->rendval = (void*)~(uintptr)0;
-				p->state = Running;
-				procwakeup(p);
-				break;
-			}
+	if((rg = p->rgrp) != nil){
+		lock(rg);
+		if(p->state == Rendezvous){
+			for(l = &REND(rg, (uintptr)p->rendtag); *l != nil; l = &(*l)->rendhash)
+				if(*l == p){
+					*l = p->rendhash;
+					p->rendval = (void*)~(uintptr)0;
+					p->state = Running;
+					procwakeup(p);
+					break;
+				}
+		}
+		unlock(rg);
 	}
-	unlock(p->rgrp);
 
 	for(;;){
 		lock(&p->rlock);

@@ -472,6 +472,9 @@ brokenreq(Conn *c, uvlong ureglen, uvlong fplen, char *d, char *e)
 	exitwait(c);
 
 	p = c->proc;
+	lock(&c->notelk);
+	c->nointr = 1;
+	unlock(&c->notelk);
 	lock(&tablk);
 	fg = p->fgrp, p->fgrp = nil;
 	pg = p->pgrp, p->pgrp = nil;
