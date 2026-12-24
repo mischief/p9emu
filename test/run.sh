@@ -504,6 +504,13 @@ proc-ps)
 	# The memory size of rc, from /proc/n/status.
 	echo "$out" | grep -Eq ' [1-9][0-9]*K +Await +rc$' || { echo "$out"; exit 1; }
 	;;
+proc-status)
+	cp "$(dirname "$0")/p9/procstat.c" "$tmp/procstat.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c procstat.c && ${O}l -o procstat procstat.$O && ./procstat") || exit 1
+	exp="utime 1
+owner 1"
+	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
+	;;
 proc-kill)
 	# Another process kills sleep with ctl, then with a note to its group.
 	for w in 'echo kill > /proc/$p/ctl' 'echo interrupt > /proc/$p/notepg'; do

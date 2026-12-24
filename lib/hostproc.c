@@ -176,6 +176,42 @@ p9emu_host_rss(int pid)
 }
 
 int
+p9emu_host_times(int pid, uint64_t *user, uint64_t *sys)
+{
+	char buf[1024];
+
+	ASSERT_RETURN(user != NULL && sys != NULL, -EINVAL);
+	if (pid <= 0)
+		return -ESRCH;
+	const int fd = open_proc(pid, "stat", O_RDONLY);
+	if (fd < 0)
+		return fd;
+	const ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	(void)close(fd);
+	if (n <= 0)
+		return -EIO;
+	buf[n] = '\0';
+	/* The name can hold spaces: count the fields after its ')'. */
+	char *f = strrchr(buf, ')');
+	if (f == NULL)
+		return -EIO;
+	/* After the name: state is field 3, utime 14, stime 15. */
+	for (int i = 2; i < 14 && f != NULL; i++)
+		f = strchr(f + 1, ' ');
+	if (f == NULL)
+		return -EIO;
+	char *e;
+	const uint64_t ut = strtoull(f + 1, &e, 10);
+	const uint64_t st = strtoull(e, NULL, 10);
+	const long hz = sysconf(_SC_CLK_TCK);
+	if (hz <= 0)
+		return -EIO;
+	*user = ut * 1000 / (uint64_t)hz;
+	*sys = st * 1000 / (uint64_t)hz;
+	return 0;
+}
+
+int
 p9emu_host_segs(int pid, const uint8_t *hdr, size_t hdrlen,
                 struct p9emu_hostseg *seg)
 {

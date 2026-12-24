@@ -201,9 +201,17 @@ procgen(Chan *c, char *name, Dirtab *_1, int _2, int s, Dir *dp)
 	if(s >= nelem(procdir))
 		return -1;
 	pid = QPID(c->qid);
+	lock(&tablk);
+	if((pc = findpid(pid)) == nil){
+		unlock(&tablk);
+		return -1;
+	}
+	/* As 9front: the process owns its files. */
+	kstrcpy(up->genbuf, pc->proc->user, sizeof up->genbuf);
+	unlock(&tablk);
 	q = (Qid){PATH(pid, procdir[s].qid.path), 0, QTFILE};
 	/* As 9front: perm 0 means the process mode, 0640. */
-	devdir(c, q, procdir[s].name, 0, up->user, procdir[s].perm ? procdir[s].perm : 0640, dp);
+	devdir(c, q, procdir[s].name, 0, up->genbuf, procdir[s].perm ? procdir[s].perm : 0640, dp);
 	return 1;
 }
 
@@ -588,7 +596,8 @@ procread(Chan *c, void *va, long n, vlong off)
 	Fgrp *fg;
 	Chan *dot, *f;
 	char *s, *t, buf[512], note[P9EMU_WIRE_ERRMAX];
-	ulong ms, pri;
+	ulong ms, pri, tm[6];
+	uint64_t hu, hs;
 	vlong mem;
 	int i, m, hostpid;
 	long r;
@@ -606,6 +615,7 @@ procread(Chan *c, void *va, long n, vlong off)
 	fg = nil;
 	hostpid = 0;
 	pri = 0;
+	memset(tm, 0, sizeof tm);
 	dot = nil;
 	switch(QTYPE(c->qid)){
 	case Qargs:
@@ -640,10 +650,14 @@ procread(Chan *c, void *va, long n, vlong off)
 	case Qstatus:
 		p = pc->proc;
 		ms = msnow() - p->time[TReal];
-		s = smprint("%-27s %-27s %-11s %11lud %11lud %11lud %11lud %11lud %11lud ",
-			p->text, p->user, pc->broken ? "Broken" : pc->stopped ? "Stopped" : pc->insyscall ? pc->psstate : "Running",
-			p->time[TUser], p->time[TSys], ms, p->time[TCUser], p->time[TCSys],
-			p->time[TCReal]);
+		s = smprint("%-27s %-27s %-11s ",
+			p->text, p->user, pc->broken ? "Broken" : pc->stopped ? "Stopped" : pc->insyscall ? pc->psstate : "Running");
+		tm[0] = p->time[TUser];
+		tm[1] = p->time[TSys];
+		tm[2] = ms;
+		tm[3] = p->time[TCUser];
+		tm[4] = p->time[TCSys];
+		tm[5] = p->time[TCReal];
 		hostpid = pc->hostpid;
 		pri = pc->basepri;
 		break;
@@ -679,9 +693,15 @@ procread(Chan *c, void *va, long n, vlong off)
 	unlock(&tablk);
 
 	if(QTYPE(c->qid) == Qstatus){
-		/* The memory size in KB, then the base and current priority. */
+		/* A running process has its times only on the host. */
+		if(p9emu_host_times(hostpid, &hu, &hs) == 0){
+			tm[0] = hu;
+			tm[1] = hs;
+		}
 		mem = p9emu_host_rss(hostpid);
-		t = smprint("%s%11lud %11lud %11lud\n", s, mem > 0 ? (ulong)(mem >> 10) : 0UL, pri, pri);
+		t = smprint("%s%11lud %11lud %11lud %11lud %11lud %11lud %11lud %11lud %11lud\n",
+			s, tm[0], tm[1], tm[2], tm[3], tm[4], tm[5],
+			mem > 0 ? (ulong)(mem >> 10) : 0UL, pri, pri);
 		free(s);
 		s = t;
 	}

@@ -39,4 +39,7 @@ int p9emu_host_segs(int pid, const uint8_t *hdr, size_t hdrlen,
  */
 int64_t p9emu_host_rss(int pid);
 
+/* The user and system time in ms of host process pid. */
+int p9emu_host_times(int pid, uint64_t *user, uint64_t *sys);
+
 #endif /* P9EMU_HOSTPROC_H */
