@@ -359,6 +359,7 @@ out:
 	procdel(c);
 	notestop(c);
 	connexit(c);
+	connwaitrefs(c);
 	close(c->fd);
 	free(c->in);
 	free(c->out);
@@ -384,12 +385,42 @@ newconn(int fd)
 	c->fd = fd;
 	c->notefd = -1;
 	c->basepri = 10;	/* PriNormal */
+	pthread_mutex_init(&c->poplk, nil);
+	pthread_cond_init(&c->popcond, nil);
 	c->wired = -1;
 	c->in = malloc(P9EMU_WIRE_MSGMAX);
 	c->out = malloc(P9EMU_WIRE_MSGMAX);
 	if(c->in == nil || c->out == nil)
 		panic("out of memory for a connection");
 	return c;
+}
+
+/* Hold a Conn after releasing tablk, for a note pop that may wait. */
+void
+connhold(Conn *c)
+{
+	pthread_mutex_lock(&c->poplk);
+	c->ref++;
+	pthread_mutex_unlock(&c->poplk);
+}
+
+void
+connrelease(Conn *c)
+{
+	pthread_mutex_lock(&c->poplk);
+	if(--c->ref == 0)
+		pthread_cond_broadcast(&c->popcond);
+	pthread_mutex_unlock(&c->poplk);
+}
+
+/* The connection thread waits before it frees c. */
+void
+connwaitrefs(Conn *c)
+{
+	pthread_mutex_lock(&c->poplk);
+	while(c->ref > 0)
+		pthread_cond_wait(&c->popcond, &c->poplk);
+	pthread_mutex_unlock(&c->poplk);
 }
 
 void

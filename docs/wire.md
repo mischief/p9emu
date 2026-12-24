@@ -65,6 +65,10 @@ before it runs. On the socket:
   that a note signal interrupted. If the server still runs that request,
   it sets `notepending` and wakes the process, as 9front's `postnote`
   does.
+- For a read of `/proc/n/note`, the server sends a
+  `p9emu_wire_notepop` with an id. The client pops the oldest queued note
+  and replies with a `p9emu_wire_noterep`, or len 0 when the queue is
+  empty. A Broken process has no client and returns 0 without a query.
 
 ## Debugging
 

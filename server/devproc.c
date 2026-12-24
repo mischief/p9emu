@@ -9,6 +9,8 @@
 #include "fns.h"
 #include "error.h"
 
+#include "lib/p9sys.h"
+#include "lib/wire.h"
 #include "server.h"
 #include "lib/hostproc.h"
 
@@ -585,9 +587,9 @@ procread(Chan *c, void *va, long n, vlong off)
 	Pgrp *pg;
 	Fgrp *fg;
 	Chan *dot, *f;
-	char *s, *t, buf[512];
+	char *s, *t, buf[512], note[P9EMU_WIRE_ERRMAX];
 	ulong ms;
-	int i;
+	int i, m;
 	long r;
 
 	if(c->qid.type & QTDIR)
@@ -606,6 +608,26 @@ procread(Chan *c, void *va, long n, vlong off)
 	case Qargs:
 		s = smprint("%s", pc->proc->args != nil ? pc->proc->args : pc->proc->text);
 		break;
+	case Qnote:
+		if(n < 1){
+			unlock(&tablk);
+			error(Etoosmall);
+		}
+		if(pc->broken){
+			unlock(&tablk);
+			return 0;
+		}
+		connhold(pc);
+		unlock(&tablk);
+		m = notepop(pc, note, sizeof note);
+		connrelease(pc);
+		if(m <= 0)
+			return 0;
+		if(m < n)
+			n = m;
+		memmove(va, note, n - 1);
+		((char*)va)[n - 1] = 0;
+		return n;
 	case Qnoteid:
 		s = smprint("%lud", pc->proc->noteid);
 		break;

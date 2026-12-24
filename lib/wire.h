@@ -58,6 +58,28 @@
 /* First byte of a note that ends the process without its handler. */
 #define P9EMU_WIRE_NOTEKILL '\001'
 
+/*
+ * The server sends this on the note socket to pop the oldest queued note
+ * for a read of /proc/n/note. The client replies with a noterep.
+ */
+#define P9EMU_WIRE_NOTEPOP '\003'
+
+struct p9emu_wire_notepop {
+	char op;
+	char pad[3];
+	uint32_t id;
+};
+
+#define P9EMU_WIRE_NOTEREP 0x504f504eu /* "NPOP" */
+
+struct p9emu_wire_noterep {
+	uint32_t magic;
+	uint32_t id;
+	uint32_t len; /* bytes of msg, including NUL, or 0 */
+	uint32_t pad;
+	char msg[P9EMU_WIRE_ERRMAX];
+};
+
 /* The client has a note to deliver: interrupt this request. */
 #define P9EMU_WIRE_FNOTE 1u
 

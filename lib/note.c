@@ -184,11 +184,39 @@ ctlmsg(struct p9emu_proc *p, const char *m)
 	}
 }
 
+/* Reply to a NOTEPOP: the oldest queued note, or none. */
+static void
+note_pop_reply(struct p9emu_proc *p, uint32_t id)
+{
+	struct p9emu_wire_noterep r;
+
+	memset(&r, 0, sizeof(r));
+	r.magic = P9EMU_WIRE_NOTEREP;
+	r.id = id;
+	if (p->nnote > 0) {
+		const size_t n = strnlen(p->note[0], P9_ERRMAX - 1);
+
+		memcpy(r.msg, p->note[0], n);
+		r.msg[n] = '\0';
+		r.len = (uint32_t)n + 1;
+		p->nnote--;
+		memmove(p->note[0], p->note[1],
+		        (size_t)p->nnote * P9_ERRMAX);
+		if (p->trappending)
+			p->trappending = 0;
+	}
+	(void)send(p->note_fd, &r, sizeof(r), MSG_DONTWAIT | MSG_NOSIGNAL);
+}
+
 void
 p9emu_note_drain(struct p9emu_proc *p)
 {
 	char buf[P9_ERRMAX];
 
+	if (p->killpending && !p->in_call) {
+		p->killpending = 0;
+		p9emu_exits(p, p->killmsg);
+	}
 	for (;;) {
 		const ssize_t n =
 		    recv(p->note_fd, buf, sizeof(buf) - 1, MSG_DONTWAIT);
@@ -198,9 +226,25 @@ p9emu_note_drain(struct p9emu_proc *p)
 			p9emu_lost(p);
 		if (n < 0)
 			return;
+		if (buf[0] == P9EMU_WIRE_NOTEPOP) {
+			struct p9emu_wire_notepop q;
+
+			if (n == (ssize_t)sizeof(q)) {
+				memcpy(&q, buf, sizeof(q));
+				note_pop_reply(p, q.id);
+			}
+			continue;
+		}
 		buf[n] = '\0';
-		if (buf[0] == P9EMU_WIRE_NOTEKILL)
-			p9emu_exits(p, buf + 1);
+		if (buf[0] == P9EMU_WIRE_NOTEKILL) {
+			if (p->in_call) {
+				(void)strlcpy(p->killmsg, buf + 1,
+				              sizeof(p->killmsg));
+				p->killpending = 1;
+			} else
+				p9emu_exits(p, buf + 1);
+			continue;
+		}
 		if (buf[0] == P9EMU_WIRE_NOTECTL) {
 			ctlmsg(p, buf + 1);
 			continue;
@@ -372,7 +416,10 @@ on_sigio(int sig, siginfo_t *si, void *ctx)
 
 	(void)sig;
 	(void)si;
-	if (!p->in_call && in_plan9(p, ctx)) {
+	if (p->in_call) {
+		/* A server request waits: answer a /proc/n/note pop. */
+		p9emu_note_drain(p);
+	} else if (in_plan9(p, ctx)) {
 		p9emu_note_drain(p);
 		p9emu_stop_check(p, ctx, 0);
 		p9emu_note_deliver(p, ctx);

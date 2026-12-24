@@ -100,6 +100,8 @@ struct p9emu_proc {
 	int nnote;
 	char note[P9_NNOTE][P9_ERRMAX];
 	char lastnote[P9_ERRMAX];
+	int killpending; /* a kill note came during a request */
+	char killmsg[P9_ERRMAX];
 	void *uc;     /* ucontext of the current syscall */
 	int regs_set; /* the syscall set all registers in uc */
 

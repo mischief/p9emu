@@ -319,6 +319,7 @@ broken)
 	exp="state Broken
 regs 1 pc in crash 1
 mem 5
+note 0
 after note 1
 oldest gone 1
 ndflt state Broken
@@ -431,6 +432,15 @@ note-sigint)
 		exp="ready note: interrupt read interrupted: interrupted caught after "
 		[ "$(tr '\n' ' ' < "$tmp/out")" = "$exp" ] || { echo "$m:"; cat "$tmp/out"; exit 1; }
 	done
+	;;
+proc-note)
+	# /proc/n/note pops a pending note, even while the handler is blocked.
+	cp "$(dirname "$0")/p9/procnote.c" "$tmp/procnote.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c procnote.c && ${O}l -o procnote procnote.$O && ./procnote") || exit 1
+	exp="note 6 hello
+empty 0
+gone 1"
+	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
 	;;
 note-cc)
 	# Build a test program with 9front's compiler, then check alarm and faults.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: ISC
 /* The client end of the connection to the server. */
 #include <errno.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -182,9 +183,16 @@ p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 
 	int r = p9emu_sock_send(p->srv_fd, p->msg, sizeof(*q) + n1 + n2);
 	ssize_t n = 0;
-	if (r == 0)
+	if (r == 0) {
+		/* Let a /proc/n/note pop query through while we wait. */
+		sigset_t set, old;
+		(void)sigemptyset(&set);
+		(void)sigaddset(&set, SIGIO);
+		(void)sigprocmask(SIG_UNBLOCK, &set, &old);
 		n = p9emu_sock_recv_fdv(p->srv_fd, p->msg, P9EMU_WIRE_MSGMAX,
 		                        ret_fds, nfds);
+		(void)sigprocmask(SIG_SETMASK, &old, NULL);
+	}
 	__atomic_signal_fence(__ATOMIC_SEQ_CST);
 	p->in_call = 0;
 	const struct p9emu_wire_rep *rp = (const struct p9emu_wire_rep *)p->msg;
@@ -192,7 +200,8 @@ p9emu_remote_call_fd(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
 	    rp->len != (size_t)n - sizeof(*rp))
 		p9emu_lost(p);
 	/* A note that comes after the reply raises SIGIO. */
-	if (p->note_fd >= 0 && (rp->flags & P9EMU_WIRE_RNOTE))
+	if (p->note_fd >= 0 &&
+	    ((rp->flags & P9EMU_WIRE_RNOTE) || p->killpending))
 		p9emu_note_drain(p);
 	if (rp->flags & P9EMU_WIRE_RARGS)
 		p->args_new = 1;

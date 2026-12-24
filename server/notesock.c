@@ -41,6 +41,15 @@ static struct {
 	.cond = PTHREAD_COND_INITIALIZER,
 };
 
+static void
+popgone(Conn *c)
+{
+	pthread_mutex_lock(&c->poplk);
+	c->popgone = 1;
+	pthread_cond_broadcast(&c->popcond);
+	pthread_mutex_unlock(&c->poplk);
+}
+
 /* The client is gone, or notestop shut the socket. */
 static void
 notehangup(Conn *c)
@@ -50,31 +59,58 @@ notehangup(Conn *c)
 	if(c->insyscall && !c->notestopping)
 		conninterrupt(c);
 	unlock(&c->notelk);
+	popgone(c);
 	wakeup(&c->stopr);
+}
+
+/* A reply to NOTEPOP, from the note thread. */
+static void
+notereply(Conn *c, struct p9emu_wire_noterep *r)
+{
+	int len = r->len;
+
+	if(len > (int)sizeof c->popmsg)
+		len = sizeof c->popmsg;
+	pthread_mutex_lock(&c->poplk);
+	if(c->popbusy && r->id == c->popid){
+		if(len > 0)
+			memmove(c->popmsg, r->msg, len);
+		c->poplen = len;
+		c->popready = 1;
+		pthread_cond_broadcast(&c->popcond);
+	}
+	pthread_mutex_unlock(&c->poplk);
 }
 
 /* Read the requests that wait. Return 0 when the socket is done. */
 static int
 notedrain(Conn *c)
 {
-	struct p9emu_wire_intr in;
+	union {
+		struct p9emu_wire_intr in;
+		struct p9emu_wire_noterep rep;
+	} m;
 	ssize_t n;
 
 	for(;;){
-		n = recv(c->notefd, &in, sizeof in, MSG_DONTWAIT);
+		n = recv(c->notefd, &m, sizeof m, MSG_DONTWAIT);
 		if(n < 0 && errno == EINTR)
 			continue;
 		if(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
 			return 1;
-		if(n != sizeof in)
+		if(n == sizeof m.rep && m.rep.magic == P9EMU_WIRE_NOTEREP){
+			notereply(c, &m.rep);
+			continue;
+		}
+		if(n != sizeof m.in)
 			break;
-		if(in.flags & P9EMU_WIRE_IKILLSESS){
+		if(m.in.flags & P9EMU_WIRE_IKILLSESS){
 			killsession(c->proc->sess);
 			continue;
 		}
 		lock(&c->notelk);
-		c->intrseq = in.seq;
-		if(c->insyscall && c->curseq == in.seq)
+		c->intrseq = m.in.seq;
+		if(c->insyscall && c->curseq == m.in.seq)
 			conninterrupt(c);
 		unlock(&c->notelk);
 	}
@@ -178,6 +214,7 @@ notestart(Conn *c, int fd)
 void
 notestop(Conn *c)
 {
+	popgone(c);
 	while(c->nearly > 0)
 		free(c->early[--c->nearly]);
 	if(c->notefd < 0)
@@ -194,6 +231,89 @@ notestop(Conn *c)
 	}
 	close(c->notefd);
 	c->notefd = -1;
+}
+
+/*
+ * Pop the oldest queued note of c for a read of /proc/n/note. Returns
+ * its length including the NUL, or 0. A Broken or gone process has no
+ * queue; a child that has no note socket yet keeps notes in early.
+ */
+int
+notepop(Conn *c, char *msg, int n)
+{
+	struct p9emu_wire_notepop q;
+	char *s;
+	int len, r;
+	uint32_t id;
+
+	lock(&c->notelk);
+	if(c->notefd < 0){
+		len = 0;
+		if(c->nearly > 0){
+			s = c->early[0];
+			if(*s == P9EMU_WIRE_NOTEKILL || *s == P9EMU_WIRE_NOTECTL)
+				s++;
+			len = strlen(s) + 1;
+			if(len > n)
+				len = n;
+			memmove(msg, s, len - 1);
+			msg[len - 1] = 0;
+			free(c->early[0]);
+			c->nearly--;
+			memmove(&c->early[0], &c->early[1], c->nearly*sizeof c->early[0]);
+		}
+		unlock(&c->notelk);
+		return len;
+	}
+	unlock(&c->notelk);
+
+	pthread_mutex_lock(&c->poplk);
+	while(c->popbusy && !c->popgone)
+		pthread_cond_wait(&c->popcond, &c->poplk);
+	if(c->popgone){
+		pthread_mutex_unlock(&c->poplk);
+		return 0;
+	}
+	id = ++c->popnext;
+	c->popid = id;
+	c->popbusy = 1;
+	c->popready = 0;
+	c->poplen = 0;
+	pthread_mutex_unlock(&c->poplk);
+
+	memset(&q, 0, sizeof q);
+	q.op = P9EMU_WIRE_NOTEPOP;
+	q.id = id;
+	lock(&c->notelk);
+	if(c->notefd < 0 || c->notestopping || c->clientgone)
+		r = -1;
+	else
+		r = send(c->notefd, &q, sizeof q, MSG_DONTWAIT|MSG_NOSIGNAL);
+	unlock(&c->notelk);
+	if(r != (int)sizeof q){
+		pthread_mutex_lock(&c->poplk);
+		c->popbusy = 0;
+		pthread_cond_broadcast(&c->popcond);
+		pthread_mutex_unlock(&c->poplk);
+		return 0;
+	}
+
+	pthread_mutex_lock(&c->poplk);
+	while(!c->popready && !c->popgone)
+		pthread_cond_wait(&c->popcond, &c->poplk);
+	len = 0;
+	if(c->popready && c->poplen > 0){
+		len = c->poplen;
+		if(len > n)
+			len = n;
+		memmove(msg, c->popmsg, len - 1);
+		msg[len - 1] = 0;
+	}
+	c->popbusy = 0;
+	c->popready = 0;
+	pthread_cond_broadcast(&c->popcond);
+	pthread_mutex_unlock(&c->poplk);
+	return len;
 }
 
 /*

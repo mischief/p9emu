@@ -67,6 +67,18 @@ struct Conn {
 	int broken;	/* 1 while Broken, 2 after kill */
 	int waitsent;	/* the parent has the wait message */
 
+	/* /proc/n/note pops the client's queue, under poplk. */
+	pthread_mutex_t poplk;
+	pthread_cond_t popcond;
+	int ref;	/* readers that hold c after tablk */
+	int popgone;	/* client gone: a pop returns no note */
+	uint32_t popnext;
+	int popbusy;	/* a pop query is out */
+	uint32_t popid;
+	int popready;
+	int poplen;
+	char popmsg[ERRMAX];
+
 	/* For devproc, under its lock. */
 	Conn *tabnext;
 	uchar *in;
@@ -113,6 +125,10 @@ void ctlsend(Conn *c, char *msg);
 void conninterrupt(Conn *c);
 int notestart(Conn *c, int fd);
 void notestop(Conn *c);
+int notepop(Conn *c, char *msg, int n);
+void connhold(Conn *c);
+void connrelease(Conn *c);
+void connwaitrefs(Conn *c);
 
 /* The stop points of a request, for the ctl messages stop and start. */
 enum {

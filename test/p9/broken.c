@@ -109,6 +109,10 @@ main(void)
 	n = pread(fd, &i, sizeof i, (uintptr)&flag);
 	close(fd);
 	print("mem %d\n", n == sizeof i ? i : -1);
+	fd = procfd(pid[0], "note", OREAD);
+	n = read(fd, buf, sizeof buf);
+	close(fd);
+	print("note %d\n", n);
 
 	/* Notes do not end it; kill does, or four newer Broken processes. */
 	fd = procfd(pid[0], "note", OWRITE);
