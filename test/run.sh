@@ -441,6 +441,12 @@ proc-note)
 empty 0
 gone 1"
 	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
+	# A debugger stopped at a note pops it: the handler does not see it.
+	cp "$(dirname "$0")/p9/procnote2.c" "$tmp/procnote2.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c procnote2.c && ${O}l -o procnote2 procnote2.$O && ./procnote2") || exit 1
+	exp="stopped note hello
+next note b"
+	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
 	;;
 note-cc)
 	# Build a test program with 9front's compiler, then check alarm and faults.

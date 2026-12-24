@@ -200,8 +200,7 @@ note_pop_reply(struct p9emu_proc *p, uint32_t id)
 		r.msg[n] = '\0';
 		r.len = (uint32_t)n + 1;
 		p->nnote--;
-		memmove(p->note[0], p->note[1],
-		        (size_t)p->nnote * P9_ERRMAX);
+		memmove(p->note[0], p->note[1], (size_t)p->nnote * P9_ERRMAX);
 		if (p->trappending)
 			p->trappending = 0;
 	}
@@ -269,6 +268,9 @@ p9emu_note_deliver(struct p9emu_proc *p, void *ctx)
 	if (p->stop_note) {
 		p->stop_note = 0;
 		p9emu_stop(p, uc);
+		/* The debugger can pop the note with /proc/n/note. */
+		if (p->nnote == 0)
+			return;
 	}
 	memcpy(msg, p->note[0], sizeof(msg));
 	add_pc(msg, arch_pc(uc));
@@ -340,8 +342,8 @@ p9emu_noted(struct p9emu_proc *p, void *ctx, int32_t arg)
 
 		arch_from_ureg(uc, u);
 		arch_fp_restore(uc);
-		(void)snprintf(buf, sizeof(buf), "%u: suicide: %s\n",
-		               p->pid, p->lastnote);
+		(void)snprintf(buf, sizeof(buf), "%u: suicide: %s\n", p->pid,
+		               p->lastnote);
 		p9emu_pprint(p, buf);
 		broken(p, uc, p->lastnote);
 	}
