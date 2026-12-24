@@ -588,8 +588,9 @@ procread(Chan *c, void *va, long n, vlong off)
 	Fgrp *fg;
 	Chan *dot, *f;
 	char *s, *t, buf[512], note[P9EMU_WIRE_ERRMAX];
-	ulong ms;
-	int i, m;
+	ulong ms, pri;
+	vlong mem;
+	int i, m, hostpid;
 	long r;
 
 	if(c->qid.type & QTDIR)
@@ -603,6 +604,8 @@ procread(Chan *c, void *va, long n, vlong off)
 	s = nil;
 	pg = nil;
 	fg = nil;
+	hostpid = 0;
+	pri = 0;
 	dot = nil;
 	switch(QTYPE(c->qid)){
 	case Qargs:
@@ -637,10 +640,12 @@ procread(Chan *c, void *va, long n, vlong off)
 	case Qstatus:
 		p = pc->proc;
 		ms = msnow() - p->time[TReal];
-		s = smprint("%-27s %-27s %-11s %11lud %11lud %11lud %11lud %11lud %11lud %11lud %11lud %11lud\n",
+		s = smprint("%-27s %-27s %-11s %11lud %11lud %11lud %11lud %11lud %11lud ",
 			p->text, p->user, pc->broken ? "Broken" : pc->stopped ? "Stopped" : pc->insyscall ? pc->psstate : "Running",
 			p->time[TUser], p->time[TSys], ms, p->time[TCUser], p->time[TCSys],
-			p->time[TCReal], 0UL, (ulong)pc->basepri, (ulong)pc->basepri);
+			p->time[TCReal]);
+		hostpid = pc->hostpid;
+		pri = pc->basepri;
 		break;
 	case Qregs:
 	case Qfpregs:
@@ -673,6 +678,13 @@ procread(Chan *c, void *va, long n, vlong off)
 	}
 	unlock(&tablk);
 
+	if(QTYPE(c->qid) == Qstatus){
+		/* The memory size in KB, then the base and current priority. */
+		mem = p9emu_host_rss(hostpid);
+		t = smprint("%s%11lud %11lud %11lud\n", s, mem > 0 ? (ulong)(mem >> 10) : 0UL, pri, pri);
+		free(s);
+		s = t;
+	}
 	if(pg != nil){
 		t = nstext(pg);
 		s = smprint("%scd %q\n", t, dot->path->s);

@@ -33,4 +33,10 @@ struct p9emu_hostseg {
 int p9emu_host_segs(int pid, const uint8_t *hdr, size_t hdrlen,
                     struct p9emu_hostseg *seg);
 
+/*
+ * The resident size in bytes of the guest memory of host process pid, as
+ * the Rss of its mappings in the guest range.
+ */
+int64_t p9emu_host_rss(int pid);
+
 #endif /* P9EMU_HOSTPROC_H */

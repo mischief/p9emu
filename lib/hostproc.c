@@ -74,19 +74,18 @@ map_range(const char *s, uint64_t *start, uint64_t *end)
 }
 
 /*
- * The end of the run of adjacent mappings that holds addr, or 0 if addr
- * is not mapped. Linux lists the mappings in address order.
+ * Call fn for each line of /proc/pid/file, with the newline removed. Stop
+ * when fn returns nonzero. Skip a line too long for the buffer.
  */
-static uint64_t
-run_end(int pid, uint64_t addr)
+static int
+each_line(int pid, const char *file, int (*fn)(char *, void *), void *arg)
 {
 	char buf[1024];
 	size_t have = 0;
-	uint64_t end = 0;
 
-	const int fd = open_proc(pid, "maps", O_RDONLY);
+	const int fd = open_proc(pid, file, O_RDONLY);
 	if (fd < 0)
-		return 0;
+		return fd;
 	for (;;) {
 		const ssize_t n = read(fd, buf + have, sizeof(buf) - 1 - have);
 		if (n <= 0)
@@ -95,26 +94,85 @@ run_end(int pid, uint64_t addr)
 		buf[have] = '\0';
 		char *line = buf, *nl;
 		while ((nl = strchr(line, '\n')) != NULL) {
-			uint64_t s, e;
 			*nl = '\0';
-			if (map_range(line, &s, &e)) {
-				if (end == 0 && s <= addr && addr < e)
-					end = e;
-				else if (end != 0 && s == end)
-					end = e;
-				else if (end != 0 && s > end)
-					goto out;
-			}
+			if (fn(line, arg))
+				goto out;
 			line = nl + 1;
 		}
 		have = (size_t)(buf + have - line);
 		memmove(buf, line, have);
 		if (have == sizeof(buf) - 1)
-			have = 0; /* a line too long for a maps line */
+			have = 0;
 	}
 out:
 	(void)close(fd);
-	return end;
+	return 0;
+}
+
+struct run {
+	uint64_t addr;
+	uint64_t end;
+};
+
+static int
+run_line(char *line, void *arg)
+{
+	struct run *r = arg;
+	uint64_t s, e;
+
+	if (!map_range(line, &s, &e))
+		return 0;
+	if (r->end == 0 && s <= r->addr && r->addr < e)
+		r->end = e;
+	else if (r->end != 0 && s == r->end)
+		r->end = e;
+	else if (r->end != 0 && s > r->end)
+		return 1;
+	return 0;
+}
+
+/*
+ * The end of the run of adjacent mappings that holds addr, or 0 if addr
+ * is not mapped. Linux lists the mappings in address order.
+ */
+static uint64_t
+run_end(int pid, uint64_t addr)
+{
+	struct run r = {addr, 0};
+
+	(void)each_line(pid, "maps", run_line, &r);
+	return r.end;
+}
+
+struct rss {
+	int guest; /* the current mapping is in the guest range */
+	uint64_t kb;
+};
+
+static int
+rss_line(char *line, void *arg)
+{
+	struct rss *r = arg;
+	uint64_t s, e;
+
+	if (map_range(line, &s, &e))
+		r->guest = s >= P9_UTZERO && e <= P9_STKTOP;
+	else if (r->guest && strncmp(line, "Rss:", 4) == 0)
+		r->kb += strtoull(line + 4, NULL, 10);
+	return 0;
+}
+
+int64_t
+p9emu_host_rss(int pid)
+{
+	struct rss r = {0, 0};
+
+	if (pid <= 0)
+		return -ESRCH;
+	const int e = each_line(pid, "smaps", rss_line, &r);
+	if (e < 0)
+		return e;
+	return (int64_t)(r.kb * 1024);
 }
 
 int

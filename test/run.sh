@@ -501,6 +501,8 @@ dup)
 proc-ps)
 	out=$(run "$bin/rc" -c "ps; grep -c '^bind -c #e /env\$' /proc/\$pid/ns") || exit 1
 	case $(echo $out) in *" Await rc "*" Pread ps 1") ;; *) echo "$out"; exit 1 ;; esac
+	# The memory size of rc, from /proc/n/status.
+	echo "$out" | grep -Eq ' [1-9][0-9]*K +Await +rc$' || { echo "$out"; exit 1; }
 	;;
 proc-kill)
 	# Another process kills sleep with ctl, then with a note to its group.
