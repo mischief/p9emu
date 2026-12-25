@@ -46,15 +46,38 @@ if(~ $bootargs tls* tcp*){
 	/boot/bind /$cputype/bin /bin
 	/boot/bind -a /rc/bin /bin
 	/boot/unmount /boot
-	# Processes started from Linux get what init gives the console:
-	# its environment, and the namespace newns makes.
-	@{
-		rfork e
-		rm -f /env/n /env/x '/env/fn#connect'
-		objtype=$cputype
-		cat /adm/timezone/local >/env/timezone
-		auth/newns /bin/rc -c 'echo bootns >/proc/$pid/ctl'
-	}
+}
+# As bootrc: the mount points, then the services that /lib/namespace
+# mounts. termrc and cpurc skip what is already running.
+>[2]/dev/null {
+	mntgen -s slashn /n && chmod 666 /srv/slashn
+	mntgen -s slashmnt /mnt && chmod 666 /srv/slashmnt
+	mntgen -s mntexport /mnt/exportfs && chmod 666 /srv/mntexport
+}
+# The kernel's #Ics gives this namespace a /net/cs, but /lib/namespace
+# mounts /srv/cs.
+if(! test -e /srv/cs)
+	ndb/cs -4	# no IPv6 uplink: AAAA lookups stall
+if(! test -e /srv/dns)
+	ndb/dns -r
+# Processes started from Linux get what init gives the console: its
+# environment, and the namespace newns makes. /lib/namespace has no
+# draw or mouse: add them if the server has a window.
+@{
+	rfork e
+	rm -f /env/n /env/x '/env/fn#connect'
+	objtype=$cputype
+	cat /adm/timezone/local >/env/timezone
+	draw=()
+	if(test -d /dev/draw)
+		draw=1
+	auth/newns /bin/rc -c '
+		if(~ $draw 1){
+			bind -a ''#i'' /dev
+			bind -a ''#m'' /dev
+		}
+		rm -f /env/draw
+		echo bootns >/proc/$pid/ctl'
 }
 if(~ $service terminal){
 	# A new user gets 9front's profile, which starts rio.

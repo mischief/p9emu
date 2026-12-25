@@ -567,6 +567,31 @@ boot)
 	out=$(grep -v "^$\|^init: starting\|dns resolver\|started on tcp" "$tmp/out")
 	[ "$(echo $out)" = "/mnt/factotum/ctl $USER" ] || { echo "$out"; exit 1; }
 	;;
+boot-ns)
+	# After boot, a process from Linux gets the namespace of
+	# /lib/namespace: mntgen on /n and /mnt, factotum, cs and dns.
+	printf 'ntp=127.0.0.1\n' > "$tmp/plan9.ini"
+	SDL_VIDEODRIVER=dummy "$srv" -c "$tmp/plan9.ini" -l "$(dirname "$0")/../rc" \
+		-r "$root" -s "$tmp/b.sock" > "$tmp/b.log" 2>&1 &
+	bpid=$!
+	i=0
+	while [ ! -S "$tmp/b.sock" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
+	mkfifo "$tmp/con"
+	"$emu" -s "$tmp/b.sock" -b cpu < "$tmp/con" > "$tmp/out" 2>&1 &
+	exec 3> "$tmp/con"
+	out=
+	i=0
+	while [ $i -lt 100 ]; do
+		out=$("$emu" -s "$tmp/b.sock" "$bin/rc" -c 'mkdir -p /n/x && ls -d /n/x /mnt/factotum/ctl /net/cs /net/dns /mnt/term' 2>/dev/null | LC_ALL=C sort)
+		[ "$(echo $out)" = "/mnt/factotum/ctl /mnt/term /n/x /net/cs /net/dns" ] && break
+		i=$((i + 1))
+		sleep 0.2
+	done
+	echo 'slay init | rc' >&3
+	exec 3>&-
+	kill $bpid
+	[ "$(echo $out)" = "/mnt/factotum/ctl /mnt/term /n/x /net/cs /net/dns" ] || { echo "$out"; exit 1; }
+	;;
 daemon-pipe)
 	# A daemon with its output redirected does not keep the host pipe open.
 	# If it does, the test hangs until its timeout.
