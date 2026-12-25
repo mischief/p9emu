@@ -31,6 +31,10 @@ enum {
 	Qregs,
 	Qsegment,
 	Qtext,
+	Qproc,
+	Qwait,
+	Qprofile,
+	Qsyscall,
 };
 
 #define QTYPE(q)	((ulong)(q).path & 0xff)
@@ -52,6 +56,10 @@ static Dirtab procdir[] = {
 	"regs",	{Qregs},	0,	0000,
 	"segment",	{Qsegment},	0,	0444,
 	"text",	{Qtext},	0,	0000,
+	"proc",	{Qproc},	0,	0400,
+	"wait",	{Qwait},	0,	0400,
+	"profile",	{Qprofile},	0,	0400,
+	"syscall",	{Qsyscall},	0,	0400,
 };
 
 static Lock tablk;
@@ -103,6 +111,8 @@ procdel(Conn *c)
 		cclose(nt);
 	free(c->dbgregs);
 	c->dbgregs = nil;
+	free(c->syscalltrace);
+	c->syscalltrace = nil;
 }
 
 /* Exec committed: its image becomes the one of /proc/n/text. */
@@ -170,8 +180,10 @@ procgen(Chan *c, char *name, Dirtab *_1, int _2, int s, Dir *dp)
 	Qid q;
 	Conn *pc;
 	ulong pid;
-	int i;
+	int i, hostpid;
 	char *e;
+	vlong len;
+	uvlong prof, d[2];
 
 	USED(_1);
 	USED(_2);
@@ -208,10 +220,18 @@ procgen(Chan *c, char *name, Dirtab *_1, int _2, int s, Dir *dp)
 	}
 	/* As 9front: the process owns its files. */
 	kstrcpy(up->genbuf, pc->proc->user, sizeof up->genbuf);
+	len = 0;
+	hostpid = pc->hostpid;
+	prof = pc->profaddr;
+	if(procdir[s].qid.path == Qwait)
+		len = waitcount(pc->proc);	/* as 9front: more than 0 to read */
 	unlock(&tablk);
+	if(procdir[s].qid.path == Qprofile && prof != 0
+	&& p9emu_host_read(hostpid, prof, d, sizeof d) == sizeof d && d[0] != 0)
+		len = d[1];
 	q = (Qid){PATH(pid, procdir[s].qid.path), 0, QTFILE};
-	/* As 9front: perm 0 means the process mode, 0640. */
-	devdir(c, q, procdir[s].name, 0, up->genbuf, procdir[s].perm ? procdir[s].perm : 0640, dp);
+	/* As 9front: perm 0 means the process mode, 0640; else add its read bits. */
+	devdir(c, q, procdir[s].name, len, up->genbuf, procdir[s].perm ? procdir[s].perm | 0440 : 0640, dp);
 	return 1;
 }
 
@@ -365,18 +385,33 @@ memio(Conn *pc, void *va, long n, vlong off, int write)
 
 /* The client stopped: d holds its Ureg and FP state. Hold it until start. */
 vlong
-stopreq(Conn *c, uvlong ureglen, uvlong fplen, char *d, char *e, uchar *out, uint *outlen)
+stopreq(Conn *c, uvlong ureglen, uvlong fplen, uvlong tracelen, int entry, char *d, char *e, uchar *out, uint *outlen)
 {
 	uchar *r;
+	char *tr;
 	int n, dirty;
 
 	n = e - d;
-	if(n > 2048 || ureglen > n || fplen != n - ureglen || (r = malloc(n)) == nil){
+	if(tracelen > 4096 || tracelen > n)
+		n = -1;
+	else
+		n -= tracelen;
+	if(n < 0 || n > 2048 || ureglen > n || fplen != n - ureglen || (r = malloc(n)) == nil){
 		kstrcpy(up->syserrstr, Ebadarg, ERRMAX);
 		return -1;
 	}
 	memmove(r, d, n);
+	/* startsyscall: the entry names the process, as 9front's syscallfmt. */
+	tr = nil;
+	if(tracelen > 0 && entry)
+		tr = smprint("%lud %s %.*s", c->proc->pid, c->proc->text, (int)tracelen, d + n);
+	else if(tracelen > 0)
+		tr = smprint("%.*s", (int)tracelen, d + n);
 	lock(&tablk);
+	if(tr != nil){
+		free(c->syscalltrace);
+		c->syscalltrace = tr;
+	}
 	free(c->dbgregs);
 	c->dbgregs = r;
 	c->ureglen = ureglen;
@@ -401,9 +436,11 @@ stopreq(Conn *c, uvlong ureglen, uvlong fplen, char *d, char *e, uchar *out, uin
 	r = c->dbgregs;
 	c->dbgregs = nil;
 	dirty = c->regsdirty;
+	if(c->procctl == PCtracesys)
+		dirty |= 2;
 	unlock(&tablk);
 	/* A debugger wrote the registers: the client loads them. */
-	if(dirty){
+	if(dirty & 1){
 		memmove(out, r, n);
 		*outlen = n;
 	}
@@ -590,6 +627,58 @@ nstext(Pgrp *pg)
 	return s;
 }
 
+/* /proc/n/profile: the counts are in the client, after ctl profile. */
+static long
+profread(int pid, uvlong prof, void *va, long n, vlong off)
+{
+	uvlong d[2];
+
+	if(prof == 0 || p9emu_host_read(pid, prof, d, sizeof d) != sizeof d || d[0] == 0)
+		error("profile is off");
+	if(off < 0 || off >= d[1])
+		return 0;
+	if(off + n > d[1])
+		n = d[1] - off;
+	if(p9emu_host_read(pid, d[0] + off, va, n) != n)
+		error("profile is off");
+	return n;
+}
+
+/*
+ * /proc/n/wait: the next wait message of the process. Poll, so that no
+ * Proc is held while it can exit.
+ */
+static long
+procwait(ulong pid, void *va, long n)
+{
+	Conn *pc;
+	char *msg;
+	int none, self;
+	long len;
+
+	for(;;){
+		lock(&tablk);
+		if((pc = findpid(pid)) == nil){
+			unlock(&tablk);
+			error(Eprocdied);
+		}
+		self = pc->proc == up;
+		msg = waitpop(pc->proc, &none);
+		unlock(&tablk);
+		if(msg != nil)
+			break;
+		if(self && none)
+			error(Enochild);
+		tsleep(&up->sleep, return0, nil, 20);
+	}
+	len = strlen(msg);
+	if(len > n)
+		len = n;
+	memmove(va, msg, len);
+	free(msg);
+	return len;
+}
+
 static long
 procread(Chan *c, void *va, long n, vlong off)
 {
@@ -600,6 +689,7 @@ procread(Chan *c, void *va, long n, vlong off)
 	Chan *dot, *f;
 	char *s, *t, buf[512], note[P9EMU_WIRE_ERRMAX];
 	ulong ms, pri, tm[6];
+	uvlong prof;
 	uint64_t hu, hs;
 	vlong mem;
 	int i, m, hostpid;
@@ -647,6 +737,28 @@ procread(Chan *c, void *va, long n, vlong off)
 	case Qnoteid:
 		s = smprint("%lud", pc->proc->noteid);
 		break;
+	case Qproc:
+		/* As 9front: the bytes of the kernel's Proc. */
+		r = 0;
+		if(off >= 0 && off < sizeof(Proc)){
+			r = n;
+			if(off + r > sizeof(Proc))
+				r = sizeof(Proc) - off;
+			memmove(va, (char*)pc->proc + off, r);
+		}
+		unlock(&tablk);
+		return r;
+	case Qsyscall:
+		s = smprint("%s", pc->syscalltrace != nil ? pc->syscalltrace : "");
+		break;
+	case Qprofile:
+		hostpid = pc->hostpid;
+		prof = pc->profaddr;
+		unlock(&tablk);
+		return profread(hostpid, prof, va, n, off);
+	case Qwait:
+		unlock(&tablk);
+		return procwait(QPID(c->qid), va, n);
 	case Qppid:
 		s = smprint("%11lud ", pc->proc->parentpid);
 		break;
@@ -1014,7 +1126,7 @@ procctlreq(Conn *pc, Cmdbuf *cb, Cmdtab *ct)
 		pc->privatemem = 1;
 		break;
 	case CMprofile:
-		/* There is no /proc/n/profile to read. */
+		ctlsend(pc, "profile");
 		break;
 	case CMstart:
 		startproc(pc, 0);

@@ -111,6 +111,7 @@ copy_args(const struct args *av)
 static void
 unmap_image(struct p9emu_proc *p)
 {
+	p9emu_prof_stop(p);
 	(void)munmap((void *)P9_UTZERO, P9_STKTOP - P9_UTZERO);
 	if (p->shbrk != NULL)
 		(void)munmap((void *)p->shbrk, P9_PGSIZE);

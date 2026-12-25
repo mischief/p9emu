@@ -252,6 +252,44 @@ await(Conn *c, char *buf, long n)
 	return len;
 }
 
+/*
+ * Take the oldest wait message of p for /proc/n/wait, or nil. Then *none
+ * says whether p has no children to wait for.
+ */
+char*
+waitpop(Proc *p, int *none)
+{
+	Waitq *w;
+	char *msg;
+
+	lock(&waitlk);
+	w = p->waitq;
+	if(w != nil)
+		p->waitq = w->next;
+	*none = w == nil && p->nchild == 0;
+	unlock(&waitlk);
+	if(w == nil)
+		return nil;
+	msg = w->msg;
+	free(w);
+	return msg;
+}
+
+/* The count of wait messages of p. */
+int
+waitcount(Proc *p)
+{
+	Waitq *w;
+	int n;
+
+	n = 0;
+	lock(&waitlk);
+	for(w = p->waitq; w != nil; w = w->next)
+		n++;
+	unlock(&waitlk);
+	return n;
+}
+
 static void
 queuewait(Proc *par, char *msg)
 {

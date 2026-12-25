@@ -512,6 +512,17 @@ proc-status)
 owner 1"
 	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
 	;;
+proc-files)
+	# /proc/n/proc, wait, profile and syscall.
+	cp "$(dirname "$0")/p9/procfiles.c" "$tmp/procfiles.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c procfiles.c && ${O}l -o procfiles procfiles.$O && ./procfiles") || exit 1
+	exp="proc 1
+wait 1 1
+profile 1 1 1
+entry 1
+return 1"
+	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
+	;;
 proc-kill)
 	# Another process kills sleep with ctl, then with a note to its group.
 	for w in 'echo kill > /proc/$p/ctl' 'echo interrupt > /proc/$p/notepg'; do

@@ -166,6 +166,8 @@ ctlmsg(struct p9emu_proc *p, const char *m)
 		p->stop_sys = 1;
 	} else if (strcmp(m, "stopnote") == 0) {
 		p->stop_note = 1;
+	} else if (strcmp(m, "profile") == 0) {
+		p9emu_prof_start(p);
 	} else if (strncmp(m, "nice ", 5) == 0) {
 		(void)setpriority(PRIO_PROCESS, 0,
 		                  (int)strtol(m + 5, NULL, 10));
@@ -267,7 +269,7 @@ p9emu_note_deliver(struct p9emu_proc *p, void *ctx)
 	/* startstop: the debugger sees the note before the handler runs. */
 	if (p->stop_note) {
 		p->stop_note = 0;
-		p9emu_stop(p, uc);
+		p9emu_stop(p, uc, NULL, 0);
 		/* The debugger can pop the note with /proc/n/note. */
 		if (p->nnote == 0)
 			return;
@@ -423,7 +425,7 @@ on_sigio(int sig, siginfo_t *si, void *ctx)
 		p9emu_note_drain(p);
 	} else if (in_plan9(p, ctx)) {
 		p9emu_note_drain(p);
-		p9emu_stop_check(p, ctx, 0);
+		p9emu_stop_check(p, ctx);
 		p9emu_note_deliver(p, ctx);
 	}
 	errno = saved;
@@ -516,6 +518,7 @@ host_args(struct p9emu_proc *p, uint64_t *a)
 	a[0] = (uint64_t)getpid();
 	a[1] = (uintptr_t)p->sysureg;
 	a[2] = p9_ureg_size;
+	a[3] = (uintptr_t)p->prof;
 }
 
 /*

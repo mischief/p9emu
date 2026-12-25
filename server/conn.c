@@ -25,6 +25,7 @@ sethostpid(Conn *c, uint64_t *a)
 	c->hostpid = a[0];
 	c->sysureg = a[1];
 	c->sysureglen = a[2] <= 512 ? a[2] : 0;
+	c->profaddr = a[3];
 }
 
 static char*
@@ -85,7 +86,7 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 		sethostpid(c, q->a);
 		return 0;
 	case P9EMU_WIRE_STOP:
-		return stopreq(c, q->a[0], q->a[1], (char*)(q + 1), e, out, outlen);
+		return stopreq(c, q->a[0], q->a[1], q->a[2], q->a[3] != 0, (char*)(q + 1), e, out, outlen);
 	case P9EMU_WIRE_BROKEN:
 		return brokenreq(c, q->a[0], q->a[1], (char*)(q + 1), e);
 	case P9EMU_WIRE_ARGS:

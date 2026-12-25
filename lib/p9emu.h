@@ -92,11 +92,15 @@ struct p9emu_proc {
 	int stop_req;         /* the ctl message stop: enter the server */
 	int stop_sys;         /* startsyscall: stop at the next syscall */
 	int stop_note;        /* startstop: stop at the next note */
-	uint64_t notify;      /* handler from notify(2), or 0 */
-	int notified;         /* the handler runs */
-	uint64_t noteureg;    /* Ureg of the running handler */
-	int trappending;      /* the queued note is a trap note */
-	int lasttrap;         /* the note just delivered is a trap note */
+	int prof_req;         /* ctl profile: start the samples */
+	/* The server reads these: the address and size of the samples. */
+	volatile uint64_t prof[2];
+	uint64_t prof_base; /* text base: sample 0 counts all ticks */
+	uint64_t notify;    /* handler from notify(2), or 0 */
+	int notified;       /* the handler runs */
+	uint64_t noteureg;  /* Ureg of the running handler */
+	int trappending;    /* the queued note is a trap note */
+	int lasttrap;       /* the note just delivered is a trap note */
 	int nnote;
 	char note[P9_NNOTE][P9_ERRMAX];
 	char lastnote[P9_ERRMAX];
@@ -132,6 +136,19 @@ int p9emu_stack_build(uint8_t *base, size_t size, char *const *argv,
 
 /* sys.c */
 int64_t p9emu_syscall(struct p9emu_proc *p, uint64_t nr, const uint64_t *arg);
+const char *p9emu_sysname(uint64_t nr);
+
+/* sysfmt.c: the text of /proc/n/syscall at a syscall and at its return. */
+size_t p9emu_sysfmt_entry(char *s, size_t n, uint64_t nr, uint64_t pc,
+                          const uint64_t *a);
+size_t p9emu_sysfmt_ret(char *s, size_t n, uint64_t nr, const uint64_t *a,
+                        int64_t ret, const char *err, uint64_t start,
+                        uint64_t stop);
+
+/* profile.c: the clock samples of ctl profile. */
+void p9emu_prof_start(struct p9emu_proc *p);
+void p9emu_prof_fork(struct p9emu_proc *p);
+void p9emu_prof_stop(struct p9emu_proc *p);
 
 /* remote.c */
 int p9emu_remote_connect(struct p9emu_proc *p, const char *path);
@@ -179,8 +196,10 @@ int64_t p9emu_semrelease(struct p9emu_proc *p, int32_t *addr, int32_t count);
 void p9emu_title_init(void);
 void p9emu_title_set(char *const *argv);
 void p9emu_title_set_str(const char *s);
-void p9emu_stop(struct p9emu_proc *p, void *ctx);
-void p9emu_stop_check(struct p9emu_proc *p, void *ctx, int syscall);
+void p9emu_stop(struct p9emu_proc *p, void *ctx, const char *trace, int entry);
+void p9emu_stop_check(struct p9emu_proc *p, void *ctx);
+void p9emu_stop_sys(struct p9emu_proc *p, void *ctx, const char *trace,
+                    int entry);
 
 /* exec.c */
 int64_t p9emu_exec_commit(struct p9emu_proc *p, const char *name,

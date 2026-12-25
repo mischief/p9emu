@@ -56,7 +56,7 @@ before it runs. On the socket:
   SIGIO, or reads the socket after its next reply.
 - The server sends a ctl message from `/proc/n/ctl` as a string that
   starts with `P9EMU_WIRE_NOTECTL`: `stop`, `stopsys`, `stopnote`,
-  `nice n` or `cpu n`. The client sets its host priority or CPU itself.
+  `profile`, `nice n` or `cpu n`. The client sets its host priority or CPU itself.
   For `stop`, it sends STOP (1004) between syscalls, and the server
   holds the reply until `start`. For `stopsys` (from `startsyscall`), it
   sends STOP at its next syscall. For `stopnote` (from `startstop`), it
@@ -83,8 +83,24 @@ acid reads `/proc/n/text`, `segment`, `mem`, `regs` and `fpregs`.
   as 9front reads `dbgreg`.
 - STOP carries the Ureg, then the FP state in the layout of 9front's
   FPsave: a[0] and a[1] are their sizes. `regs` and `fpregs` of a
-  stopped process are this copy. If a debugger wrote them, the reply has
-  ret 1 and the new copy, and the client loads it.
+  stopped process are this copy. If a debugger wrote them, ret has bit
+  1 set and the reply has the new copy, and the client loads it.
+- A STOP for `startsyscall` also carries the text of
+  `/proc/n/syscall`, after the FP state, in 9front's syscallfmt or
+  sysretfmt format: a[2] is its size. a[3] is 1 at the syscall and 0 at
+  its return; at the syscall the server adds the pid and the name in
+  front. If the debugger restarts the process with `startsyscall`, ret
+  has bit 2 set, and the client stops again at the next syscall or
+  return.
+- `ctl profile` sends `profile`. The client counts a tick each 1 ms of
+  CPU time (`ITIMER_PROF`) in 32-bit counts, one for each 8 bytes of
+  text, with the count of all ticks first, as 9front's segclock. a[3] of
+  NOTEFD and HOSTPID is the address of two 64-bit words in the client:
+  the address of the counts and their size in bytes, or 0. The server
+  reads `/proc/n/profile` from there. A fork child keeps the counts;
+  exec drops them.
+- `/proc/n/wait` takes the next wait message of the process, and `proc`
+  gives the bytes of the server's Proc, as 9front gives its own.
 - BROKEN (1006) has the data of STOP. A fault with no note handler
   sends it after EXITS, as 9front's pexit makes the process Broken. The
   server sends the wait message and closes the files and namespace. The

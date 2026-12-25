@@ -61,6 +61,8 @@ struct Conn {
 	uchar nhdr[40];
 	uvlong sysureg;	/* client address of its Ureg at the last syscall */
 	int sysureglen;
+	uvlong profaddr;	/* client address of its profile counts and size */
+	char *syscalltrace;	/* /proc/n/syscall, under tablk */
 	uchar *dbgregs;	/* while stopped: the Ureg, then the FP state */
 	int ureglen;
 	int fplen;
@@ -130,6 +132,8 @@ int notepop(Conn *c, char *msg, int n);
 void connhold(Conn *c);
 void connrelease(Conn *c);
 void connwaitrefs(Conn *c);
+char *waitpop(Proc *p, int *none);
+int waitcount(Proc *p);
 
 /* The stop points of a request, for the ctl messages stop and start. */
 enum {
@@ -140,7 +144,7 @@ enum {
 vlong brokenreq(Conn*, uvlong ureglen, uvlong fplen, char *d, char *e);
 void unbreak(Conn*);
 void exitwait(Conn*);
-vlong stopreq(Conn *c, uvlong ureglen, uvlong fplen, char *d, char *e, uchar *out, uint *outlen);
+vlong stopreq(Conn *c, uvlong ureglen, uvlong fplen, uvlong tracelen, int entry, char *d, char *e, uchar *out, uint *outlen);
 void noteend(Conn *c);
 vlong rendezvous(uintptr tag, uintptr val, uchar *out, uint *outlen);
 void *_sysrendezvous(void *tag, void *val);

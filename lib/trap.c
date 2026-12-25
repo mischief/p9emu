@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -40,6 +41,15 @@ die(const char *msg)
 	_exit(127);
 }
 
+static uint64_t
+now_ns(void)
+{
+	struct timespec ts;
+
+	(void)clock_gettime(CLOCK_REALTIME, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+}
+
 /*
  * SIGSYS only interrupts Plan 9 code, never libc, so the handler can call
  * malloc and stdio-free libc functions.
@@ -49,22 +59,34 @@ on_sigsys(int sig, siginfo_t *si, void *ctx)
 {
 	ucontext_t *uc = ctx;
 	uint64_t arg[NARG];
+	char trace[1024];
 
 	(void)sig;
+	trace[0] = '\0';
 	if (!trap_is_sigsys(si))
 		die("SIGSYS not from the syscall trap");
-	p9emu_stop_check(cur, uc, 1);
+	if (cur->stop_sys) {
+		arch_sysargs(uc, arg, NARG);
+		(void)p9emu_sysfmt_entry(trace, sizeof(trace), arch_sysnum(uc),
+		                         arch_pc(uc), arg);
+	}
+	p9emu_stop_sys(cur, uc, trace, 1);
 	arch_to_ureg(uc, cur->sysureg);
 	arch_sysargs(uc, arg, NARG);
+	const uint64_t nr = arch_sysnum(uc);
+	const uint64_t start = now_ns();
 	cur->uc = uc;
-	const int64_t r = p9emu_syscall(cur, arch_sysnum(uc), arg);
+	const int64_t r = p9emu_syscall(cur, nr, arg);
 	cur->uc = NULL;
 	if (cur->regs_set)
 		cur->regs_set = 0;
 	else
 		arch_set_ret(uc, (uint64_t)r);
 	/* A stop from /proc/n/ctl takes effect between syscalls. */
-	p9emu_stop_check(cur, uc, 1);
+	if (cur->stop_sys)
+		(void)p9emu_sysfmt_ret(trace, sizeof(trace), nr, arg, r,
+		                       cur->err, start, now_ns());
+	p9emu_stop_sys(cur, uc, trace, 0);
 	p9emu_note_block();
 	p9emu_note_deliver(cur, uc);
 }

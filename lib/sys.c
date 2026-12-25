@@ -410,6 +410,7 @@ sys_rfork(struct p9emu_proc *p, const uint64_t *a)
 		if (p9emu_mem_use(p, copy) < 0)
 			_exit(127);
 		p9emu_trap_enable(p);
+		p9emu_prof_fork(p);
 		return 0;
 	}
 	close_fds(cfd, copy);
@@ -613,6 +614,12 @@ static const struct sys_entry systab[P9_NSYS] = {
     [P9_SYS_PWRITE] = {"pwrite", sys_pwrite},
     [P9_SYS_NSEC] = {"nsec", sys_nsec},
 };
+
+const char *
+p9emu_sysname(uint64_t nr)
+{
+	return nr < P9_NSYS ? systab[nr].name : NULL;
+}
 
 int64_t
 p9emu_syscall(struct p9emu_proc *p, uint64_t nr, const uint64_t *a)

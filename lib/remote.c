@@ -99,7 +99,7 @@ p9emu_remote_call(struct p9emu_proc *p, uint32_t nr, const uint64_t *a,
  * /proc/n/regs and fpregs, and returns them if a debugger changed them.
  */
 void
-p9emu_stop(struct p9emu_proc *p, void *ctx)
+p9emu_stop(struct p9emu_proc *p, void *ctx, const char *trace, int entry)
 {
 	ucontext_t *uc = ctx;
 	uint8_t regs[P9_UREG_MAX + P9_FPREGS_MAX];
@@ -107,27 +107,47 @@ p9emu_stop(struct p9emu_proc *p, void *ctx)
 
 	arch_to_ureg(uc, regs);
 	const size_t fp = arch_fpregs_get(uc, regs + p9_ureg_size);
-	const uint64_t a[P9EMU_WIRE_NARG] = {p9_ureg_size, fp};
-	if (p9emu_remote_call(p, P9EMU_WIRE_STOP, a, regs, p9_ureg_size + fp,
-	                      NULL, 0, regs, sizeof(regs), &n) == 1 &&
-	    n == p9_ureg_size + fp) {
+	const size_t nt = trace != NULL ? strlen(trace) : 0;
+	const uint64_t a[P9EMU_WIRE_NARG] = {p9_ureg_size, fp, nt,
+	                                     (uint64_t)entry};
+	const int64_t r =
+	    p9emu_remote_call(p, P9EMU_WIRE_STOP, a, regs, p9_ureg_size + fp,
+	                      trace, nt, regs, sizeof(regs), &n);
+	if (r < 0)
+		return;
+	/* Bit 1: a debugger wrote the registers. Bit 2: startsyscall. */
+	if ((r & 1) && n == p9_ureg_size + fp) {
 		arch_from_ureg(uc, regs);
 		arch_fpregs_set(uc, regs + p9_ureg_size);
 	}
+	if (r & 2)
+		p->stop_sys = 1;
 }
 
-/* Stop if a ctl message asked for it: stop, or startsyscall at a syscall. */
+/* Stop if a ctl message asked for it. */
 void
-p9emu_stop_check(struct p9emu_proc *p, void *ctx, int syscall)
+p9emu_stop_check(struct p9emu_proc *p, void *ctx)
 {
-	if (syscall && p->stop_sys) {
-		p->stop_sys = 0;
-		p->stop_req = 1;
-	}
 	if (!p->stop_req)
 		return;
 	p->stop_req = 0;
-	p9emu_stop(p, ctx);
+	p9emu_stop(p, ctx, NULL, 0);
+}
+
+/*
+ * startsyscall: stop at a syscall or its return, with the text of
+ * /proc/n/syscall. Otherwise stop if a ctl message asked for it.
+ */
+void
+p9emu_stop_sys(struct p9emu_proc *p, void *ctx, const char *trace, int entry)
+{
+	if (!p->stop_sys) {
+		p9emu_stop_check(p, ctx);
+		return;
+	}
+	p->stop_sys = 0;
+	p->stop_req = 0;
+	p9emu_stop(p, ctx, trace, entry);
 }
 
 /* Show the name that a write to /proc/n/args gave, as ps does. */
