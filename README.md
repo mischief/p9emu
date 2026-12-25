@@ -77,6 +77,7 @@ Your Plan 9 user name is your Linux user name. The first
 ```sh
 p9emu                     # an interactive rc in $home
 p9emu rc                  # rc, interactive on a terminal
+p9emu -c 'ls /n'          # rc -c, with the arguments as $*
 p9emu -b terminal         # boot a terminal: termrc, then rio
 p9emu -b cpu              # boot a cpu server: cpurc, then rc
 p9emu -k                  # stop the server
@@ -86,13 +87,16 @@ The full usage:
 
 ```
 p9emu [-t] [-s socket] [program [arg ...]]
+p9emu [-t] [-s socket] -c command [arg ...]
 p9emu [-t] [-s socket] -b terminal|cpu [arg ...]
 p9emu [-s socket] -k
 p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-S srvdir] [-s socket]
 ```
 
-- `program` is a path in the Plan 9 namespace. A name without a
-  slash is in `/bin`. Without a program, p9emu runs `rc -i` in `$home`.
+- `program` is a path in the Plan 9 namespace. As in rc, a name that
+  does not start with `/`, `./` or `../` is in `/bin`. Without a
+  program, p9emu runs `rc -i` in `$home`.
+- `-c` runs `rc -c command`.
 - `-b` boots as 9front does for `service=terminal` or `service=cpu`.
 - `-t` writes each system call and its result to standard error.
 - `-k` stops the server.

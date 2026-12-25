@@ -4,32 +4,130 @@
 .Os
 .Sh NAME
 .Nm p9emu
-.Nd run a 9front amd64 binary on Linux
+.Nd run 9front programs on Linux
 .Sh SYNOPSIS
 .Nm
 .Op Fl t
 .Op Fl s Ar socket
-.Ar binary
+.Op Ar program Op Ar arg ...
+.Nm
+.Op Fl t
+.Op Fl s Ar socket
+.Fl c Ar command
 .Op Ar arg ...
+.Nm
+.Op Fl t
+.Op Fl s Ar socket
+.Fl b Cm terminal | cpu
+.Op Ar arg ...
+.Nm
+.Op Fl s Ar socket
+.Fl k
 .Sh DESCRIPTION
 The
 .Nm
-utility loads a 9front amd64 a.out
-.Ar binary
+utility loads a 9front a.out
+.Ar program
 and runs it natively.
 Linux syscall user dispatch sends each Plan 9 system call to
 .Nm .
 Calls on file names, file descriptors and the name space go to
-.Nm p9emu-server ,
-which keeps the Plan 9 name space of each process.
-The
-.Ar binary
-is a host path.
+.Xr p9emu-server 1 ,
+which is the Plan 9 kernel.
+It keeps the name space,
+.Pa /srv ,
+the processes and the windows.
+.Pp
+The first
+.Nm
+on a socket starts the server.
+The server then stops 2 seconds after its last client exits, and
+what it held goes away: services in
+.Pa /srv ,
+mounts and processes.
+To keep a server between commands, keep one client running, or start
+.Xr p9emu-server 1
+yourself.
+Each Plan 9 process is a client, so a server that a script started,
+such as
+.Xr mntgen 4
+or
+.Xr webfs 4 ,
+keeps the server up.
+Stop it with
+.Fl k .
+.Pp
+A
+.Ar program
+that starts with
+.Pa / ,
+.Pa ./
+or
+.Pa ../
+is a path in the name space.
+Any other name is looked up as
+.Xr rc 1
+does with
+.Ev $path
+.Pq Li ". /bin" :
+a name with a slash, such as
+.Pa games/catclock ,
+in the current directory and then in
+.Pa /bin ,
+and a name without a slash in
+.Pa /bin
+only.
+If the name space has no such file, a host path works too.
+Without a
+.Ar program ,
+.Nm
+runs an interactive
+.Xr rc 1
+in
+.Ev $home .
 .Pp
 The options are as follows:
 .Bl -tag -width Ds
+.It Fl b Cm terminal | cpu
+Boot as 9front does for
+.Li service=terminal
+or
+.Li service=cpu :
+start factotum, the
+.Xr mntgen 4
+servers for
+.Pa /n
+and
+.Pa /mnt ,
+.Xr ndb 8
+cs and dns, then run
+.Pa termrc
+or
+.Pa cpurc
+and
+.Xr init 8 .
+A terminal opens a window with
+.Xr rio 1 .
+A cpu server runs
+.Xr rc 1
+on standard input.
+After the boot, every
+.Nm
+from Linux gets the name space of
+.Pa /lib/namespace .
+Without a boot, a process gets a bare name space: see
+.Sx CAVEATS .
+.It Fl c Ar command
+Run
+.Ql rc -c Ar command .
+The
+.Ar arg
+values become
+.Ev $* .
+.It Fl k
+Stop the server.
 .It Fl s Ar socket
-Connect to the server at
+Use the server at
 .Ar socket .
 Without
 .Fl s ,
@@ -41,30 +139,232 @@ then
 Write each system call, its first four arguments and its result to
 standard error.
 .El
+.Pp
+The host standard input, output and error of
+.Nm
+become fds 0, 1 and 2 of the Plan 9 process.
+.Ss Windows
+The processes that come from one
+.Nm
+command are a session.
+A session gets one window when a process first opens
+.Li #i
+(draw),
+.Li #m
+(mouse) or
+.Li #b
+(keyboard).
+A program that runs alone draws in its own window.
+To start a program in a running
+.Xr rio 1 ,
+write to its
+.Pa wctl .
+.Pp
+The windows use the display of the server: its
+.Ev DISPLAY ,
+.Ev WAYLAND_DISPLAY
+and
+.Ev SDL_VIDEODRIVER
+when it starts.
+The variables of a later client have no effect.
+If the server has a display, it binds
+.Li #i
+and
+.Li #m
+in
+.Pa /dev
+at boot.
+.Ss Services on the host
+The server makes a unix socket for each service in its
+.Pa /srv ,
+with the same name, in the directory
+.Ar socket Ns Pa .srv .
+Each share of
+.Li #σ
+gets a socket in
+.Ar socket Ns Pa .shr .
+A connection to a socket speaks 9P2000, and an attach mounts the
+service as
+.Xr mount 1
+does.
+.Xr 9p 1
+and
+.Xr 9pfuse 4
+of plan9port, and Linux v9fs, can use them.
+.Ss Notes
+SIGINT posts the note
+.Ql interrupt
+to the foreground note group.
+.Ql ^C
+in the terminal of
+.Nm Fl b
+stops all processes of the session, and so does closing its window.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev P9EMU_SOCK
+The server socket.
+.It Ev P9EMU_SERVER
+The server program to start.
+The default is
+.Nm p9emu-server
+next to
+.Nm ,
+or in the build tree.
+.It Ev P9EMU_ROOT , P9EMU_SRVDIR
+Given to the server that
+.Nm
+starts: see
+.Xr p9emu-server 1 .
+.It Ev DISPLAY , WAYLAND_DISPLAY , SDL_VIDEODRIVER
+Given to the server that
+.Nm
+starts.
+.Ev SDL_VIDEODRIVER Ns = Ns Li dummy
+gives no windows.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa $XDG_RUNTIME_DIR/p9emu.sock
+The default socket.
+.It Ar socket Ns Pa .log
+The log of the server.
+.It Ar socket Ns Pa .srv , Ar socket Ns Pa .shr
+The services and shares of the server, as 9P sockets.
+.It Pa ~/.local/share/p9emu/root
+The default root.
+.Pa /tmp
+is
+.Pa /usr/$user/tmp
+in the root, and
+.Pa /mnt/term
+is the host's
+.Pa / .
+.El
 .Sh EXIT STATUS
 The exit status is 0 if the program exits with an empty status string,
 1 if it exits with any other string, and 127 if
 .Nm
 cannot run it.
+.Sh EXAMPLES
+Run commands, with the arguments as
+.Ev $* :
+.Bd -literal -offset indent
+$ p9emu ls -l /n
+$ p9emu -c 'for(f in $*) wc -l $f' /lib/namespace /lib/ndb/local
+.Ed
+.Pp
+A server of your own, for a script or an agent, that other servers do
+not see.
+Set the socket on every command, and stop only your own server:
+.Bd -literal -offset indent
+$ export P9EMU_SOCK=$tmp/p9.sock
+$ p9emu -c 'echo hello'
+$ p9emu -k
+.Ed
+.Pp
+Give a script the services of a boot, with no
+.Fl b .
+A service posts itself in
+.Pa /srv
+and mounts itself in the name space of the rc that starts it, and the
+children of that rc get the mounts.
+The post stays while the server runs, so the next run mounts it:
+.Bd -literal -offset indent
+#!/bin/rc
+fn svc{ if(test -e /srv/$1) mount -a /srv/$1 $2; if not $*(3-) }
+svc slashn /n mntgen -s slashn /n	# /n/anything
+svc slashmnt /mnt mntgen -s slashmnt /mnt
+svc cs /net ndb/cs
+svc dns /net ndb/dns -r
+webfs					# /mnt/web
+exec myprogram
+.Ed
+.Pp
+Run it with
+.Ql p9emu -c /mnt/term/path/to/script ,
+or put it in the root.
+.Pp
+Boot a cpu server with no window, and keep it up while a script works.
+The console reads the fifo; later commands get
+.Pa /lib/namespace :
+.Bd -literal -offset indent
+$ mkfifo $tmp/con
+$ p9emu -b cpu < $tmp/con > $tmp/con.out 2>&1 &
+$ exec 3> $tmp/con
+$ sleep 5	# the boot takes some seconds
+$ p9emu ls /n/x /mnt/factotum
+$ echo 'slay init | rc' >&3; exec 3>&-
+.Ed
+.Pp
+Run a graphical program on a virtual X display.
+Start the server with the display:
+.Bd -literal -offset indent
+$ Xvfb :79 &
+$ DISPLAY=:79 p9emu games/catclock
+.Ed
+.Pp
+Read a file from a service with plan9port:
+.Bd -literal -offset indent
+$ p9emu -c 'ramfs -S ram'
+$ 9p -a unix!$P9EMU_SOCK.srv/ram ls
+.Ed
+.Sh SEE ALSO
+.Xr p9emu-server 1 ,
+.Xr rc 1
 .Sh CAVEATS
 .Nm
 needs Linux 6.17 or later for
 .Dv PR_SYS_DISPATCH_INCLUSIVE_ON .
 .Pp
-The host standard input, output and error of
-.Nm
-become fds 0, 1 and 2 of the Plan 9 process.
-.Nm
-then puts
+All servers use the same root unless
+.Ev P9EMU_ROOT
+names another, so a file written in one is in all of them.
+This includes
+.Pa /tmp .
+.Pp
+A process from Linux without a boot gets a bare name space:
+.Pa /srv
+has only
+.Pa boot
+and
+.Pa clone ,
+and there is no
+.Xr mntgen 4 ,
+factotum, dns or
+.Pa /mnt/web .
+.Ql mount /srv/x /n/x
+then fails, as
+.Pa /n/x
+does not exist.
+.Pp
+A
+.Ar program
+must be an a.out.
+Run an rc script with
+.Fl c
+or
+.Ql p9emu rc Ar script .
+.Pp
+.Xr rc 1
+is not
+.Xr sh 1 :
+only single quotes quote, a double quote is a plain character, and a
+bare
+.Li =
+is a syntax error.
+Put long commands in an rc script file and run that.
+.Pp
+Linux limits a socket path to 107 bytes, and the service sockets add
+.Pa .srv/ Ns Ar name
+to the server socket path.
+Keep the socket path short.
+.Pp
+The host standard input, output and error become
 .Pa /dev/null
-in their place, so a host pipe closes when the last Plan 9 fd that
-refers to it closes.
+in
+.Nm
+after the program gets them, so a host pipe closes when the last Plan
+9 fd that refers to it closes.
 Messages from
 .Nm
 go to fd 2 of the Plan 9 process.
-.Pp
-SIGINT posts the note
-.Ql interrupt
-to the process, and SIGALRM implements
-.Xr alarm 2 .
-An ignored SIGINT stays ignored.

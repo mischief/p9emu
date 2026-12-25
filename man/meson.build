@@ -1,4 +1,4 @@
-man1 = files('p9emu.1')
+man1 = files('p9emu.1', 'p9emu-server.1')
 
 install_man(man1)
 

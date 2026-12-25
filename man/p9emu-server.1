@@ -1,0 +1,122 @@
+.\" SPDX-License-Identifier: ISC
+.Dd $Mdocdate$
+.Dt P9EMU-SERVER 1
+.Os
+.Sh NAME
+.Nm p9emu-server
+.Nd Plan 9 kernel for p9emu
+.Sh SYNOPSIS
+.Nm
+.Op Fl Ae
+.Op Fl c Ar bootfile
+.Op Fl l Ar lib
+.Op Fl r Ar root
+.Op Fl S Ar srvdir
+.Op Fl s Ar socket
+.Sh DESCRIPTION
+.Nm
+is the Plan 9 kernel of
+.Xr p9emu 1 .
+It keeps the name spaces, fds,
+.Pa /srv ,
+processes and windows of the clients that connect to
+.Ar socket .
+Each server has its own name space,
+.Pa /srv
+and processes.
+.Pp
+.Xr p9emu 1
+starts a server with
+.Fl e
+if none runs on its socket.
+Start
+.Nm
+yourself to keep a server up with no clients, or to give it options.
+It runs in the foreground until
+.Ql p9emu -k ,
+SIGTERM or SIGINT.
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl A
+Let a wildcard announce listen on all host addresses.
+Without
+.Fl A ,
+it listens on the loopback address only.
+.It Fl c Ar bootfile
+Read a plan9.ini-style file of
+.Ar name Ns = Ns Ar value
+lines into the boot environment, for example
+.Li service=cpu
+or
+.Li nvram= .
+.It Fl e
+Exit 2 seconds after the last client exits.
+.It Fl l Ar lib
+The directory with
+.Pa bin/p9emuboot ,
+the boot script.
+.It Fl r Ar root
+The root of the file tree.
+.It Fl S Ar srvdir
+Make a 9P unix socket in
+.Ar srvdir
+for each service in
+.Pa /srv .
+An empty
+.Ar srvdir
+makes none.
+.It Fl s Ar socket
+Listen on
+.Ar socket .
+.El
+.Pp
+The server takes the display for its windows from
+.Ev DISPLAY ,
+.Ev WAYLAND_DISPLAY
+or
+.Ev SDL_VIDEODRIVER
+when it starts.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev P9EMU_SOCK
+The socket, if there is no
+.Fl s .
+.It Ev P9EMU_ROOT
+The root, if there is no
+.Fl r .
+Then
+.Pa $XDG_DATA_HOME/p9emu/root ,
+then
+.Pa ~/.local/share/p9emu/root .
+.It Ev P9EMU_SRVDIR
+The services directory, if there is no
+.Fl S .
+The default is
+.Ar socket Ns Pa .srv .
+.It Ev P9EMU_SDLDEBUG
+Log the events of the windows.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Ar socket Ns Pa .lock
+Only one server runs on a socket.
+.It Ar socket Ns Pa .log
+The log.
+.It Ar socket Ns Pa .srv , Ar socket Ns Pa .shr
+The services and shares, as 9P sockets.
+.El
+.Sh EXAMPLES
+A server for a script, with no windows, that stays up between
+commands:
+.Bd -literal -offset indent
+$ SDL_VIDEODRIVER=dummy p9emu-server -s $tmp/p9.sock &
+$ p9emu -s $tmp/p9.sock -c 'ramfs -S ram'
+$ p9emu -s $tmp/p9.sock ls /srv
+$ p9emu -s $tmp/p9.sock -k
+.Ed
+.Sh SEE ALSO
+.Xr p9emu 1
+.Sh CAVEATS
+A server that is killed with SIGKILL leaves its sockets.
+They refuse connections, and the next server replaces them.

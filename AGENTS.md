@@ -3,6 +3,10 @@
 p9emu runs 9front amd64 a.out binaries on Linux with syscall user
 dispatch. See README.md for the build, tests and file layout.
 
+To run p9emu from a script or as an agent tool, read p9emu(1) and
+p9emu-server(1) in `man/`: a server of your own, boot services,
+windows on Xvfb, and the caveats.
+
 ## Plan 9 ABI notes
 
 - A syscall stub puts the number in BP (RARG), stores the first argument
