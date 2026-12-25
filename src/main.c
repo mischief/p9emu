@@ -197,23 +197,29 @@ connect_proc(struct p9emu_proc *p, const char *sock)
 }
 
 /*
- * The binary, from the namespace as exec finds it: a name without a slash
- * is in /bin. A host path works too, if the namespace has no such file.
+ * The binary, from the namespace as rc finds it with $path (. /bin): a
+ * name that does not start with /, ./ or ../ is in /bin, after the
+ * current directory if it has a slash. A host path works too, if the
+ * namespace has no such file.
  */
 static int
 open_binary(struct p9emu_proc *p, const char *name)
 {
 	char path[256];
+	int fd = -1;
 
-	if (strchr(name, '/') == NULL) {
-		if ((size_t)snprintf(path, sizeof(path), "/bin/%s", name) >=
-		    sizeof(path))
-			errx(1, "%s: name too long", name);
-	} else if (strlen(name) < sizeof(path))
-		memcpy(path, name, strlen(name) + 1);
-	else
+	if (strlen(name) + 5 >= sizeof(path))
 		errx(1, "%s: name too long", name);
-	int fd = p9emu_exec_open(p, path);
+	const bool search = name[0] != '/' && strncmp(name, "./", 2) != 0 &&
+	                    strncmp(name, "../", 3) != 0;
+	if (!search || strchr(name, '/') != NULL) {
+		memcpy(path, name, strlen(name) + 1);
+		fd = p9emu_exec_open(p, path);
+	}
+	if (fd < 0 && search) {
+		(void)snprintf(path, sizeof(path), "/bin/%s", name);
+		fd = p9emu_exec_open(p, path);
+	}
 	if (fd >= 0)
 		return fd;
 	fd = open(name, O_RDONLY | O_CLOEXEC);

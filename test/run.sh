@@ -103,11 +103,14 @@ draw-term)
 	[ "$(echo $e)" = "/dev/draw/new /dev/mouse /dev/draw/1 /dev/draw/new" ] || { echo "$e"; exit 1; }
 	;;
 bin-name)
-	# A program name without a slash is in /bin of the namespace.
+	# As rc: a name that does not start with /, ./ or ../ is in /bin.
 	out=$(run rc -c 'echo ok') || exit 1
 	[ "$out" = ok ] || exit 1
 	run nosuchprogram 2>/dev/null && exit 1
-	run /bin/echo ok2 | grep -q ok2
+	run /bin/echo ok2 | grep -q ok2 || exit 1
+	run aux/data2s x < /dev/null | grep -q xlen || exit 1
+	run ./echo x 2>/dev/null && exit 1
+	true
 	;;
 bootfile)
 	# The server's -c file sets the boot environment, as plan9.ini.
