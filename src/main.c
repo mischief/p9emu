@@ -28,6 +28,7 @@ usage(void)
 	p9emu_dprintf(
 	    STDERR_FILENO,
 	    "usage: p9emu [-t] [-s socket] [program [arg ...]]\n"
+	    "       p9emu [-t] [-s socket] -c command [arg ...]\n"
 	    "       p9emu [-t] [-s socket] -b terminal|cpu [arg ...]\n"
 	    "       p9emu [-s socket] -k\n");
 	exit(2);
@@ -247,6 +248,22 @@ init_proc(struct p9emu_proc *p, const struct p9emu_layout *l, bool trace,
 	detach_stdio(p);
 }
 
+/* rc -c command, with the args as $*. */
+static char **
+rc_argv(const char *cmd, int argc, char **argv)
+{
+	char **v = calloc((size_t)argc + 4, sizeof(*v));
+
+	if (v == NULL)
+		err(1, "calloc");
+	v[0] = "rc";
+	v[1] = "-c";
+	v[2] = (char *)cmd;
+	for (int i = 0; i < argc; i++)
+		v[3 + i] = argv[i];
+	return v;
+}
+
 /* As 9front's bootrc: set $service, then run termrc or cpurc with init. */
 static char **
 boot_argv(const char *service, int argc, char **argv)
@@ -272,14 +289,18 @@ main(int argc, char *argv[])
 	bool trace = false;
 	const char *sock_arg = NULL;
 	const char *service = NULL;
+	const char *cmd = NULL;
 	bool killsrv = false;
 	int ch;
 	int r;
 
-	while ((ch = getopt(argc, argv, "+b:ks:t")) != -1) {
+	while ((ch = getopt(argc, argv, "+b:c:ks:t")) != -1) {
 		switch (ch) {
 		case 'b':
 			service = optarg;
+			break;
+		case 'c':
+			cmd = optarg;
 			break;
 		case 'k':
 			killsrv = true;
@@ -297,9 +318,15 @@ main(int argc, char *argv[])
 	argc -= optind;
 	argv += optind;
 	if (killsrv) {
-		if (argc != 0 || service != NULL)
+		if (argc != 0 || service != NULL || cmd != NULL)
 			usage();
 		kill_server(sock_path(sock_arg));
+	}
+	if (service != NULL && cmd != NULL)
+		usage();
+	if (cmd != NULL) {
+		argv = rc_argv(cmd, argc, argv);
+		argc += 3;
 	}
 	if (service != NULL) {
 		if (strcmp(service, "terminal") != 0 &&

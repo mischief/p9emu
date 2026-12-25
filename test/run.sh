@@ -102,6 +102,14 @@ draw-term)
 	e=$(run "$bin/rc" -c 'ls /dev/draw /dev/mouse; ls /dev/draw <[3]/dev/draw/new') || exit 1
 	[ "$(echo $e)" = "/dev/draw/new /dev/mouse /dev/draw/1 /dev/draw/new" ] || { echo "$e"; exit 1; }
 	;;
+opt-c)
+	# -c runs rc -c, with the args as $*.
+	out=$(run -c 'echo $#* $1' 'a b' c) || exit 1
+	[ "$out" = "2 a b" ] || { echo "$out"; exit 1; }
+	run -c 'exit fail' && exit 1
+	run -b cpu -c x 2>/dev/null && exit 1
+	true
+	;;
 bin-name)
 	# As rc: a name that does not start with /, ./ or ../ is in /bin.
 	out=$(run rc -c 'echo ok') || exit 1
