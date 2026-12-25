@@ -34,7 +34,8 @@ put(struct buf *b, const char *fmt, ...)
 	const int r = vsnprintf(b->s + b->len, b->n - b->len, fmt, ap);
 	va_end(ap);
 	if (r > 0)
-		b->len += (size_t)r < b->n - b->len ? (size_t)r : b->n - b->len - 1;
+		b->len +=
+		    (size_t)r < b->n - b->len ? (size_t)r : b->n - b->len - 1;
 }
 
 /* Copy guest memory. A bad address gives a short copy, not a fault. */
@@ -218,8 +219,8 @@ p9emu_sysfmt_entry(char *s, size_t n, uint64_t nr, uint64_t pc,
 }
 
 size_t
-p9emu_sysfmt_ret(char *s, size_t n, uint64_t nr, const uint64_t *a,
-                 int64_t ret, const char *err, uint64_t start, uint64_t stop)
+p9emu_sysfmt_ret(char *s, size_t n, uint64_t nr, const uint64_t *a, int64_t ret,
+                 const char *err, uint64_t start, uint64_t stop)
 {
 	struct buf b = {s, n, 0};
 	const char *e = "\"\"";
