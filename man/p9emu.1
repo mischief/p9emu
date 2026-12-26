@@ -174,6 +174,11 @@ and
 in
 .Pa /dev
 at boot.
+.Pp
+If the X server closes the connection of the windows, for example when
+the window manager kills one of them, all the windows close and their
+sessions end.
+The server keeps running, but it opens no new window until it restarts.
 .Ss Services on the host
 The server makes a unix socket for each service in its
 .Pa /srv ,

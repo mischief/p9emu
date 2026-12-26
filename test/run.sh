@@ -233,6 +233,35 @@ announce-addr)
 	kill $apid
 	[ "$out" = "127.0.0.1:$port" ] || { echo "got '$out'"; exit 1; }
 	;;
+x-lost)
+	# When X closes the window connection, the server ends the windows'
+	# sessions and goes on.
+	command -v Xvfb >/dev/null && command -v xdotool >/dev/null || exit 77
+	exec 4>"$tmp/xfd"
+	Xvfb -displayfd 4 -nolisten tcp > "$tmp/xvfb.log" 2>&1 &
+	xpid=$!
+	trap 'kill $spid $xpid 2>/dev/null; rm -rf "$tmp"' EXIT
+	i=0
+	while [ ! -s "$tmp/xfd" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
+	export DISPLAY=":$(cat "$tmp/xfd")"
+	"$srv" -l "$(dirname "$0")/../rc" -r "$root" -s "$tmp/x.sock" > "$tmp/x.log" 2>&1 &
+	xs=$!
+	trap 'kill $spid $xpid $xs 2>/dev/null; rm -rf "$tmp"' EXIT
+	i=0
+	while [ ! -S "$tmp/x.sock" ] && [ $i -lt 500 ]; do i=$((i + 1)); sleep 0.01; done
+	"$emu" -s "$tmp/x.sock" "$bin/rc" -c "bind -a '#i' /dev; x=\`{cat /dev/draw/new}; sleep 60" &
+	cpid=$!
+	w=$(xdotool search --sync --name '^p9emu$' | head -1)
+	[ -n "$w" ] || { cat "$tmp/x.log"; exit 1; }
+	xdotool windowkill "$w"
+	wait $cpid && exit 1
+	kill -0 $xs || { cat "$tmp/x.log"; exit 1; }
+	out=$("$emu" -s "$tmp/x.sock" "$bin/rc" -c 'echo ok') || exit 1
+	[ "$out" = ok ] || exit 1
+	"$emu" -s "$tmp/x.sock" "$bin/rc" -c "bind -a '#i' /dev; cat /dev/draw/new" 2>/dev/null && exit 1
+	grep -q 'lost the display' "$tmp/x.log" || { cat "$tmp/x.log"; exit 1; }
+	true
+	;;
 server-log)
 	# A started server keeps the log of the server before as .log.old.
 	export P9EMU_SOCK="$tmp/log.sock" P9EMU_ROOT="$root"

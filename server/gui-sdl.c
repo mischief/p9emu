@@ -5,6 +5,8 @@
  * send it events and wait for it.
  */
 #include "u.h"
+#include <fcntl.h>
+#include <poll.h>
 #include <SDL2/SDL.h>
 #include "lib.h"
 #include "dat.h"
@@ -15,8 +17,12 @@
 #include <keyboard.h>
 #include <cursor.h>
 #include "screen.h"
+#include "gui-x11.h"
 
 #undef close
+#undef read
+#undef write
+#undef pipe
 
 enum {
 	Wdefault = 1024,
@@ -36,6 +42,11 @@ static struct {
 	Rendez	startr;
 	int	started;	/* 1: SDL up, -1: SDL failed */
 	Uint32	evtype;		/* first user event type */
+	int	video;		/* 1: up, -1: the display is gone */
+	int	wake[2];	/* a request writes a byte to wake the loop */
+	int	xfd;		/* fd of the X connection, or -1 */
+	volatile int	lost;	/* the X connection broke */
+	int	x11;		/* the video driver is X11 */
 
 	QLock	cliplk;		/* one clipboard request at a time */
 	Rendez	clipr;
@@ -71,6 +82,9 @@ request(int code, Term *t)
 	e.user.code = code;
 	e.user.data1 = t;
 	SDL_PushEvent(&e);
+	/* A full pipe wakes the loop too. */
+	while(write(sdl.wake[1], "", 1) < 0 && errno == EINTR)
+		;
 }
 
 /* Make gscreen and the texture for a window of w by h. Hold drawlock. */
@@ -157,6 +171,10 @@ winnew(Term *t)
 {
 	SDL_Window *w;
 
+	if(sdl.video < 0){
+		SDL_SetError("the display is gone");
+		goto fail;
+	}
 	w = SDL_CreateWindow("p9emu", SDL_WINDOWPOS_UNDEFINED,
 		SDL_WINDOWPOS_UNDEFINED, Wdefault, Hdefault, SDL_WINDOW_RESIZABLE);
 	if(w == nil)
@@ -174,6 +192,8 @@ winnew(Term *t)
 	}
 	qunlock(&drawlock);
 	t->winid = SDL_GetWindowID(w);
+	if(sdl.xfd < 0)
+		sdl.xfd = x11watch(w, &sdl.lost);
 	t->ready = 1;
 	wakeup(&t->readyr);
 	return;
@@ -188,6 +208,22 @@ fail:
 	wakeup(&t->readyr);
 }
 
+/* Release the SDL parts of a window. Without the display, only forget them. */
+static void
+dropwin(Term *t, int destroy)
+{
+	if(destroy && t->win != nil){
+		if(t->tex != nil)
+			SDL_DestroyTexture(t->tex);
+		SDL_DestroyRenderer(t->ren);
+		SDL_DestroyWindow(t->win);
+		if(t->cur != nil)
+			SDL_FreeCursor(t->cur);
+	}
+	t->tex = t->ren = t->win = t->cur = nil;
+	t->winid = 0;
+}
+
 static void
 winfree(Term *t)
 {
@@ -198,16 +234,31 @@ winfree(Term *t)
 		freememimage(t->gscreen);
 	t->gscreen = nil;
 	qunlock(&drawlock);
-	if(t->tex != nil)
-		SDL_DestroyTexture(t->tex);
-	SDL_DestroyRenderer(t->ren);
-	SDL_DestroyWindow(t->win);
-	if(t->cur != nil)
-		SDL_FreeCursor(t->cur);
-	t->tex = t->ren = t->win = t->cur = nil;
-	t->winid = 0;
+	dropwin(t, 1);
 	qfree(t->keyq);
 	t->keyq = nil;
+}
+
+/*
+ * The X server closed the connection: close each window, and end its
+ * session. SDL cannot stop video on a dead display (it waits for an
+ * unmap), so the server has no windows until it restarts.
+ */
+static void
+lostdisplay(void)
+{
+	Term *t;
+
+	sdl.lost = 0;
+	sdl.xfd = -1;
+	sdl.video = -1;
+	for(t = termlist(); t != nil; t = t->next)
+		if(t->win != nil){
+			dropwin(t, 0);
+			killterm(t);
+		}
+	print("p9emu-server: lost the display: windows closed; "
+		"restart the server for new windows\n");
 }
 
 /* Plan 9 cursor: set bits are black, clr bits white. */
@@ -243,7 +294,10 @@ clipop(int code)
 {
 	char *s;
 
-	if(code == Reqclipread){
+	if(sdl.video < 0){
+		if(code == Reqclipread)
+			sdl.clip = strdup("");
+	}else if(code == Reqclipread){
 		s = SDL_GetClipboardText();
 		sdl.clip = strdup(s != nil ? s : "");
 		SDL_free(s);
@@ -498,32 +552,76 @@ event(SDL_Event *e)
 	}
 }
 
+/*
+ * Wait at most a frame for input or a request, then handle the events.
+ * With X, do not wait in SDL: there a request from another thread wakes
+ * SDL with a message on a second X connection, and if that connection
+ * is dead, Xlib exits.
+ */
+static void
+waitevents(void)
+{
+	struct pollfd pfd[2];
+	SDL_Event e;
+	char buf[64];
+	int n;
+
+	if(sdl.video > 0 && !sdl.x11){
+		if(SDL_WaitEventTimeout(&e, 16))
+			do
+				event(&e);
+			while(SDL_PollEvent(&e));
+		return;
+	}
+	n = 0;
+	pfd[n].fd = sdl.wake[0];
+	pfd[n++].events = POLLIN;
+	if(sdl.video > 0 && sdl.xfd >= 0){
+		pfd[n].fd = sdl.xfd;
+		pfd[n++].events = POLLIN;
+	}
+	poll(pfd, n, 16);
+	while(read(sdl.wake[0], buf, sizeof buf) > 0)
+		;
+	if(sdl.video > 0){
+		while(!sdl.lost && SDL_PollEvent(&e))
+			event(&e);
+	}else{
+		while(SDL_PeepEvents(&e, 1, SDL_GETEVENT, sdl.evtype, sdl.evtype) > 0)
+			event(&e);
+	}
+}
+
 static void
 sdlproc(void *a)
 {
-	SDL_Event e;
 	Term *t;
+	const char *drv;
 	int dirty;
 
 	USED(a);
 	kprocdetach();
 	sdl.debug = getenv("P9EMU_SDLDEBUG") != nil;
-	if(sdlinit(SDL_INIT_VIDEO) < 0 || (sdl.evtype = SDL_RegisterEvents(1)) == (Uint32)-1){
+	sdl.xfd = -1;
+	if(pipe2(sdl.wake, O_CLOEXEC|O_NONBLOCK) < 0 || sdlinit(SDL_INIT_VIDEO) < 0 ||
+	   (sdl.evtype = SDL_RegisterEvents(1)) == (Uint32)-1){
 		print("p9emu-server: no screen: %s\n", SDL_GetError());
 		sdl.started = -1;
 		wakeup(&sdl.startr);
 		return;
 	}
+	sdl.video = 1;
+	drv = SDL_GetCurrentVideoDriver();
+	sdl.x11 = drv != nil && strcmp(drv, "x11") == 0;
 	memimageinit();
 	sdl.started = 1;
 	wakeup(&sdl.startr);
 	for(;;){
 		/* Wake at frame rate at most, so a long redraw is one present. */
-		if(SDL_WaitEventTimeout(&e, 16))
-			do
-				event(&e);
-			while(SDL_PollEvent(&e));
-		for(t = termlist(); t != nil; t = t->next){
+		waitevents();
+		if(sdl.lost)
+			lostdisplay();
+		for(t = termlist(); t != nil && !sdl.lost; t = t->next){
 			if(t->win == nil)
 				continue;
 			lock(&t->lk);

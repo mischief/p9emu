@@ -23,17 +23,21 @@ dt_kern = static_library('dtkern', dt_kern_src,
 # The kernel side of the server, without the socket transport: an
 # embedder links it with its own conn.c, notesock.c and main.c.
 srv_core_args = srv_args + ['-DP9EMU_CPUTYPE="' + p9_cputype + '"'] + p9_guest_args
-p9emu_srvcore = static_library('p9emusrv', 'boot.c', 'devproc.c', 'devsd.c', 'gui-sdl.c',
+# With Xlib, the server lives on when the X server closes its connection.
+x11_dep = dependency('x11', version: '>=1.7', required: false)
+gui_args = x11_dep.found() ? ['-DHAVE_X11'] : []
+p9emu_srvcore = static_library('p9emusrv', 'boot.c', 'devproc.c', 'devsd.c', 'gui-sdl.c', 'gui-x11.c',
   'devaudio.c', 'term.c', 'devtab.c', 'host.c', 'note.c', 'proc.c',
   include_directories: [p9emu_inc, dt_inc],
-  c_args: srv_core_args,
+  c_args: srv_core_args + gui_args,
+  dependencies: [dependency('sdl2'), x11_dep],
   override_options: srv_opts,
 )
 p9emu_srvcore_dep = declare_dependency(
   link_with: [p9emu_srvcore, dt_kern, dt_libip, dt_libsec, dt_libdraw, dt_libc],
   include_directories: [include_directories('.'), p9emu_inc, dt_inc],
   compile_args: srv_args + p9_guest_args,
-  dependencies: [dependency('threads'), dependency('sdl2')],
+  dependencies: [dependency('threads'), dependency('sdl2'), x11_dep],
 )
 
 p9emu_server = executable('p9emu-server', 'main.c', 'conn.c', 'notesock.c', 'srvmirror.c',
@@ -42,6 +46,6 @@ p9emu_server = executable('p9emu-server', 'main.c', 'conn.c', 'notesock.c', 'srv
     '-DP9EMU_SRCLIB="' + (meson.project_source_root() / 'rc') + '"'],
   override_options: srv_opts,
   link_with: [p9emu_srvcore, dt_kern, dt_libip, dt_libsec, dt_libdraw, dt_libc, libp9emu],
-  dependencies: [dependency('threads'), dependency('sdl2')],
+  dependencies: [dependency('threads'), dependency('sdl2'), x11_dep],
   install: true,
 )
