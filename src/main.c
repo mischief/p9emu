@@ -124,7 +124,8 @@ server_path(void)
 
 /*
  * Start a server that exits when its last client is gone, as wine starts
- * wineserver. Its log is the socket path with .log.
+ * wineserver. Its log is the socket path with .log. The server keeps
+ * the log of the server before as .log.old.
  */
 static void
 start_server(const char *sock)
@@ -139,7 +140,7 @@ start_server(const char *sock)
 		return;
 	(void)setsid();
 	const int in = open("/dev/null", O_RDONLY);
-	const int out = open(log, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	const int out = open(log, O_WRONLY | O_CREAT | O_APPEND, 0600);
 	if (in >= 0)
 		(void)dup2(in, STDIN_FILENO);
 	if (out >= 0) {

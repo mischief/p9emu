@@ -193,7 +193,8 @@ panic(char *fmt, ...)
 	while(screenputs != 0)
 		osyield();
 	setterm(0);
-	exit(1);
+	/* A core shows where the panic came from. */
+	abort();
 }
 
 int

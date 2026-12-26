@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: ISC
 /* p9emu server: holds the namespaces of the emulated processes. */
 #include "u.h"
+#include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include "lib.h"
 #include "dat.h"
 #include "fns.h"
@@ -11,11 +13,24 @@
 
 char *argv0;
 
+/* An error before boot: exits and print need a process, so write and _exit. */
+static void
+early(int status, char *fmt, ...)
+{
+	char buf[512];
+	va_list arg;
+
+	va_start(arg, fmt);
+	vsnprint(buf, sizeof buf, fmt, arg);
+	va_end(arg);
+	write(2, buf, strlen(buf));
+	_exit(status);
+}
+
 static void
 usage(void)
 {
-	fprint(2, "usage: p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-S srvdir] [-s socket]\n");
-	exit(2);
+	early(2, "usage: p9emu-server [-Ae] [-c bootfile] [-l lib] [-r root] [-S srvdir] [-s socket]\n");
 }
 
 static void
@@ -72,6 +87,30 @@ setupsig(void)
 	sa.sa_handler = onterm;
 	sigaction(SIGTERM, &sa, nil);
 	sigaction(SIGINT, &sa, nil);
+}
+
+/*
+ * When p9emu starts the server, stderr is socket.log. Keep the log of
+ * the server before as socket.log.old, and write a new log.
+ */
+static void
+newlog(char *sock)
+{
+	char *log, *old;
+	struct stat a, b;
+	int fd;
+
+	log = smprint("%s.log", sock);
+	if(fstat(2, &a) == 0 && stat(log, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino){
+		old = smprint("%s.old", log);
+		if(rename(log, old) == 0 && (fd = open(log, O_WRONLY|O_CREAT|O_APPEND, 0600)) >= 0){
+			dup2(fd, 1);
+			dup2(fd, 2);
+			close(fd);
+		}
+		free(old);
+	}
+	free(log);
 }
 
 /* The installed share/p9emu, or the source tree's rc for a build-tree server. */
@@ -164,7 +203,7 @@ main(int argc, char **argv)
 		usage();
 	if(sock == nil){
 		if((ch = p9emu_sock_default(buf, sizeof buf)) < 0)
-			sysfatal("server socket: %s", strerror(-ch));
+			early(1, "p9emu-server: server socket: %s\n", strerror(-ch));
 		sock = buf;
 	}
 	if(lib == nil)
@@ -181,9 +220,10 @@ main(int argc, char **argv)
 		bootfile = hostabs(bootfile);
 
 	setupsig();
-	boot(root, lib);
 	if(p9emu_sock_lock(sock) <= 0)
-		sysfatal("a server runs on %s", sock);
+		early(1, "p9emu-server: a server runs on %s\n", sock);
+	newlog(sock);
+	boot(root, lib);
 	lfd = p9emu_sock_listen(sock);
 	if(lfd < 0)
 		sysfatal("listen %s: %s", sock, strerror(-lfd));

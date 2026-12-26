@@ -233,6 +233,20 @@ announce-addr)
 	kill $apid
 	[ "$out" = "127.0.0.1:$port" ] || { echo "got '$out'"; exit 1; }
 	;;
+server-log)
+	# A started server keeps the log of the server before as .log.old.
+	export P9EMU_SOCK="$tmp/log.sock" P9EMU_ROOT="$root"
+	echo last-server > "$tmp/log.sock.log"
+	"$emu" rc -c 'echo ok' > /dev/null || exit 1
+	grep -q last-server "$tmp/log.sock.log.old" || exit 1
+	grep -q last-server "$tmp/log.sock.log" && exit 1
+	# A second server on the socket fails into the same log.
+	"$srv" -s "$tmp/log.sock" 2>> "$tmp/log.sock.log" && exit 1
+	grep -q last-server "$tmp/log.sock.log.old" || exit 1
+	grep -q 'a server runs on' "$tmp/log.sock.log" || exit 1
+	"$emu" -k || exit 1
+	exit 0
+	;;
 autostart)
 	# Without a server, p9emu starts one; -k stops it.
 	export P9EMU_SOCK="$tmp/auto.sock" P9EMU_ROOT="$root"
