@@ -409,6 +409,20 @@ arch_fault_write(const ucontext_t *uc)
 	return (r->esr >> 6 & 1) != 0;
 }
 
+/* BRK leaves the pc on it. */
+void
+arch_breakpoint(ucontext_t *uc, const siginfo_t *si)
+{
+	(void)uc;
+	(void)si;
+}
+
+void
+arch_mark_syscall(ucontext_t *uc)
+{
+	(void)uc;
+}
+
 /* Registers as execregs leaves them: Tos in R0, a clean FPU. */
 void
 arch_exec_regs(ucontext_t *uc, uint64_t entry, uint64_t sp, uint64_t tos)

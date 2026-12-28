@@ -84,6 +84,7 @@ arch_to_ureg(const ucontext_t *uc, void *v)
 	u.r13 = (uint64_t)g[REG_R13];
 	u.r14 = (uint64_t)g[REG_R14];
 	u.r15 = (uint64_t)g[REG_R15];
+	u.type = (uint64_t)g[REG_TRAPNO];
 	u.pc = (uint64_t)g[REG_RIP];
 	u.flags = (uint64_t)g[REG_EFL];
 	u.sp = (uint64_t)g[REG_RSP];
@@ -191,6 +192,21 @@ int
 arch_fault_write(const ucontext_t *uc)
 {
 	return (uc->uc_mcontext.gregs[REG_ERR] & 2) != 0;
+}
+
+/* int3 (SI_KERNEL) leaves the pc after it. A single step does not. */
+void
+arch_breakpoint(ucontext_t *uc, const siginfo_t *si)
+{
+	if (si->si_code == SI_KERNEL)
+		uc->uc_mcontext.gregs[REG_RIP]--;
+}
+
+/* Linux ignores REG_TRAPNO at sigreturn. 64 is 9front's VectorSYSCALL. */
+void
+arch_mark_syscall(ucontext_t *uc)
+{
+	uc->uc_mcontext.gregs[REG_TRAPNO] = 64;
 }
 
 /* Registers as execregs and procsetup leave them: Tos in AX, a clean FPU. */

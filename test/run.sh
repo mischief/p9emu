@@ -348,6 +348,19 @@ period 1 admit p9emu: no real-time scheduler
 bogus fails"
 	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
 	;;
+acid-new)
+	# acid new(): stop at exec, a breakpoint at main, then run to exit.
+	cat >"$tmp/new.rc" <<'EOF2'
+echo 'new()
+lstk()
+cont()' | acid /bin/echo >[2=1] | sed 's/^acid: //'
+EOF2
+	out=$(run "$bin/rc" "/mnt/term$tmp/new.rc") || exit 1
+	echo "$out" | grep -q '^[0-9]*: system call	_main	' &&
+	echo "$out" | grep -q '^[0-9]*: breakpoint	main+' &&
+	echo "$out" | grep -q '^main(argc=' &&
+	echo "$out" | grep -q 'startstop: process exited' || { echo "$out"; exit 1; }
+	;;
 dbg)
 	# regs, fpregs, mem, segment and text of a stopped process.
 	cp "$(dirname "$0")/p9/dbg.c" "$tmp/dbg.c" || exit 1

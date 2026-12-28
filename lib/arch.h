@@ -60,6 +60,12 @@ int arch_emulate_sp(ucontext_t *uc);
 /* Whether a SIGSEGV or SIGBUS came from a write. */
 int arch_fault_write(const ucontext_t *uc);
 
+/* Put the pc back on the breakpoint instruction, as 9front's debugbpt. */
+void arch_breakpoint(ucontext_t *uc, const siginfo_t *si);
+
+/* Give the ureg the trap type of a syscall. */
+void arch_mark_syscall(ucontext_t *uc);
+
 /* Registers as execregs leaves them: Tos in the result register. */
 void arch_exec_regs(ucontext_t *uc, uint64_t entry, uint64_t sp, uint64_t tos);
 

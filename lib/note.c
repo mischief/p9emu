@@ -446,9 +446,12 @@ on_fault(int sig, siginfo_t *si, void *ctx)
 	}
 	if (sig == SIGBUS && si->si_code == BUS_ADRALN && arch_emulate_sp(uc))
 		return;
-	const char *what = sig == SIGFPE   ? "sys: trap: divide error"
-	                   : sig == SIGILL ? "sys: trap: invalid opcode"
-	                                   : NULL;
+	if (sig == SIGTRAP)
+		arch_breakpoint(uc, si);
+	const char *what = sig == SIGFPE    ? "sys: trap: divide error"
+	                   : sig == SIGILL  ? "sys: trap: invalid opcode"
+	                   : sig == SIGTRAP ? "sys: breakpoint"
+	                                    : NULL;
 	if (what != NULL) {
 		n = strlcpy(msg, what, sizeof(msg));
 	} else {
@@ -460,6 +463,15 @@ on_fault(int sig, siginfo_t *si, void *ctx)
 		n += hex(msg + n, (uintptr_t)si->si_addr);
 	}
 	msg[n] = '\0';
+	p->nnote = 0;
+	p->trappending = queue(p, msg, 1);
+	/* startstop: the debugger sees the trap first, and can pop its note. */
+	if (p->stop_note) {
+		p->stop_note = 0;
+		p9emu_stop(p, uc, NULL, 0);
+		if (p->nnote == 0)
+			return;
+	}
 	if (p->notify == 0 || p->notified) {
 		add_pc(msg, arch_pc(uc));
 		char buf[P9_ERRMAX + 32];
@@ -468,8 +480,6 @@ on_fault(int sig, siginfo_t *si, void *ctx)
 		p9emu_pprint(p, buf);
 		broken(p, uc, msg);
 	}
-	p->nnote = 0;
-	p->trappending = queue(p, msg, 1);
 	p9emu_note_deliver(p, uc);
 }
 
@@ -597,6 +607,7 @@ p9emu_note_init(struct p9emu_proc *p)
 	handle(SIGBUS, on_fault);
 	handle(SIGFPE, on_fault);
 	handle(SIGILL, on_fault);
+	handle(SIGTRAP, on_fault);
 
 	sigset_t set;
 	(void)sigemptyset(&set);

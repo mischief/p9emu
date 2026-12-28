@@ -65,6 +65,7 @@ on_sigsys(int sig, siginfo_t *si, void *ctx)
 	trace[0] = '\0';
 	if (!trap_is_sigsys(si))
 		die("SIGSYS not from the syscall trap");
+	arch_mark_syscall(uc);
 	if (cur->stop_sys) {
 		arch_sysargs(uc, arg, NARG);
 		(void)p9emu_sysfmt_entry(trace, sizeof(trace), arch_sysnum(uc),
