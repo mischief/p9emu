@@ -204,7 +204,9 @@ sys_pwrite(struct p9emu_proc *p, const uint64_t *a)
 		const int64_t r =
 		    p9emu_remote_call(p, P9EMU_WIRE_PWRITEMEM, w, NULL, 0, NULL,
 		                      0, NULL, 0, NULL);
-		if (r < 0 && strcmp(p->err, P9EMU_WIRE_ENOMEM) == 0) {
+		/* A server older than PWRITEMEM does not know it. */
+		if (r < 0 && (strcmp(p->err, P9EMU_WIRE_ENOMEM) == 0 ||
+		              strstr(p->err, "not implemented") != NULL)) {
 			p->nomem = 1;
 			break;
 		}
