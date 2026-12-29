@@ -12,6 +12,9 @@
 /* Read or write n bytes of Plan 9 memory at addr. Returns the count. */
 int64_t p9emu_host_mem(int pid, uint64_t addr, void *buf, size_t n, int write);
 
+/* Read n bytes of Plan 9 memory at addr with one process_vm_readv. */
+int64_t p9emu_host_vmread(int pid, uint64_t addr, void *buf, size_t n);
+
 /* Read n bytes at any address of the process: the client's own state. */
 int64_t p9emu_host_read(int pid, uint64_t addr, void *buf, size_t n);
 

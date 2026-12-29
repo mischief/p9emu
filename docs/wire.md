@@ -106,6 +106,12 @@ acid reads `/proc/n/text`, `segment`, `mem`, `regs` and `fpregs`.
   server sends the wait message and closes the files and namespace. The
   process stays in `/proc` for acid until `kill` or until four newer
   processes break. Then the reply comes and the client exits.
+- PWRITEMEM (1007) is a pwrite of 16 KB or more: a[0] fd, a[1] offset,
+  a[2] the address of the data in the client and a[3] the count, at
+  most 16 MB. The server reads the data with `process_vm_readv`, so it
+  does not go through the socket. If the server cannot read the client,
+  the error is `p9emu: cannot read client memory`, and the client then
+  sends its writes on the socket.
 - `/proc/n/text` opens the image that exec read, and `segment` lists the
   stack, text, data and bss of the a.out header and the Linux maps.
 

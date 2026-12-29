@@ -193,6 +193,31 @@ sys_pwrite(struct p9emu_proc *p, const uint64_t *a)
 
 	if (n < 0)
 		return fail_str(p, "bad arg in system call");
+	/* A large write: the server reads the data, with no socket copy. */
+	while (!p->nomem && (size_t)n - done >= P9EMU_WIRE_MINMEM) {
+		size_t len = (size_t)n - done;
+		if (len > P9EMU_WIRE_MAXMEM)
+			len = P9EMU_WIRE_MAXMEM;
+		const uint64_t w[P9EMU_WIRE_NARG] = {
+		    wire_int(a[0]), (uint64_t)off, (uintptr_t)(buf + done),
+		    len};
+		const int64_t r =
+		    p9emu_remote_call(p, P9EMU_WIRE_PWRITEMEM, w, NULL, 0, NULL,
+		                      0, NULL, 0, NULL);
+		if (r < 0 && strcmp(p->err, P9EMU_WIRE_ENOMEM) == 0) {
+			p->nomem = 1;
+			break;
+		}
+		if (r < 0)
+			return r;
+		done += (size_t)r;
+		if (off != -1)
+			off += r;
+		if ((size_t)r < len)
+			return (int64_t)done;
+	}
+	if (done == (size_t)n && n > 0)
+		return (int64_t)done;
 	do {
 		size_t len = (size_t)n - done;
 		if (len > P9EMU_WIRE_MAXDATA)

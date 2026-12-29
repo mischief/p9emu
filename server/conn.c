@@ -9,6 +9,7 @@
 #include "fns.h"
 #include "error.h"
 
+#include "lib/hostproc.h"
 #include "lib/p9sys.h"
 #include "lib/sock.h"
 #include "lib/wire.h"
@@ -64,6 +65,34 @@ badarg(void)
 {
 	kstrcpy(up->syserrstr, Ebadarg, ERRMAX);
 	return -1;
+}
+
+/* pwrite of data that the server reads from the client. */
+static vlong
+pwritemem(Conn *c, uint64_t *a)
+{
+	uvlong n;
+	vlong r;
+	uchar *p;
+
+	n = a[3];
+	if(n > P9EMU_WIRE_MAXMEM)
+		return badarg();
+	if(n > c->nmembuf){
+		p = realloc(c->membuf, n);
+		if(p == nil){
+			kstrcpy(up->syserrstr, Enomem, ERRMAX);
+			return -1;
+		}
+		c->membuf = p;
+		c->nmembuf = n;
+	}
+	r = p9emu_host_vmread(c->hostpid, a[2], c->membuf, n);
+	if(r != (vlong)n){
+		kstrcpy(up->syserrstr, P9EMU_WIRE_ENOMEM, ERRMAX);
+		return -1;
+	}
+	return syspwrite((int)a[0], c->membuf, n, (vlong)a[1]);
 }
 
 static vlong forkproc(Conn*, ulong, int*);
@@ -125,6 +154,8 @@ dispatch(Conn *c, Wreq *q, char *d, char *e, uchar *out, uint *outlen, int *outf
 		/* Data is not a string: take all of it. */
 		d = (char*)(q + 1);
 		return syspwrite((int)q->a[0], d, e - d, (vlong)q->a[1]);
+	case P9EMU_WIRE_PWRITEMEM:
+		return pwritemem(c, q->a);
 	case P9_SYS_SEEK:
 		return sysseek((int)q->a[0], (vlong)q->a[1], (int)q->a[2]);
 	case P9_SYS_STAT:
@@ -364,6 +395,7 @@ out:
 	close(c->fd);
 	free(c->in);
 	free(c->out);
+	free(c->membuf);
 	free(c);
 	__atomic_sub_fetch(&nconn, 1, __ATOMIC_SEQ_CST);
 	return nil;

@@ -60,6 +60,8 @@ struct Conn {
 	uchar hdr[40];	/* a.out header of text, for /proc/n/segment */
 	uchar nhdr[40];
 	uvlong sysureg;	/* client address of its Ureg at the last syscall */
+	uchar *membuf;	/* the data of PWRITEMEM */
+	ulong nmembuf;
 	int sysureglen;
 	uvlong profaddr;	/* client address of its profile counts and size */
 	char *syscalltrace;	/* /proc/n/syscall, under tablk */

@@ -361,6 +361,14 @@ EOF2
 	echo "$out" | grep -q '^main(argc=' &&
 	echo "$out" | grep -q 'startstop: process exited' || { echo "$out"; exit 1; }
 	;;
+bigwrite)
+	# Writes of more than the socket message: to a file and to a pipe.
+	cp "$(dirname "$0")/p9/bigwrite.c" "$tmp/bigwrite.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c bigwrite.c && ${O}l -o bigwrite bigwrite.$O && ./bigwrite") || exit 1
+	exp="file 1 1
+pipe 1"
+	[ "$out" = "$exp" ] || { echo "$out"; exit 1; }
+	;;
 dbg)
 	# regs, fpregs, mem, segment and text of a stopped process.
 	cp "$(dirname "$0")/p9/dbg.c" "$tmp/dbg.c" || exit 1

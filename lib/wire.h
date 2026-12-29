@@ -48,6 +48,16 @@
  * The server sends the wait message, then holds the reply until kill.
  */
 #define P9EMU_WIRE_BROKEN 1006u
+/*
+ * pwrite with the data left in the client: a[0] fd, a[1] offset, a[2] the
+ * address and a[3] the count. The server reads the data from the client.
+ */
+#define P9EMU_WIRE_PWRITEMEM 1007u
+/* Largest count of PWRITEMEM, and the smallest that the client sends. */
+#define P9EMU_WIRE_MAXMEM (16u * 1024u * 1024u)
+#define P9EMU_WIRE_MINMEM (16u * 1024u)
+/* The error of PWRITEMEM when the server cannot read: use the socket. */
+#define P9EMU_WIRE_ENOMEM "p9emu: cannot read client memory"
 
 /*
  * First byte of a ctl message for the client on the note socket: "stop",

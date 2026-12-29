@@ -89,6 +89,7 @@ struct p9emu_proc {
 	uint32_t seq;         /* count of server requests */
 	volatile int in_call; /* a server request is out */
 	int args_new;         /* the server has a new name for the title */
+	int nomem;            /* the server cannot read this process */
 	int stop_req;         /* the ctl message stop: enter the server */
 	int stop_sys;         /* startsyscall: stop at the next syscall */
 	int stop_note;        /* startstop: stop at the next note */

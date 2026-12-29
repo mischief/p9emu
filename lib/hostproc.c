@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 #include <fcntl.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 #include "include/useful.h"
@@ -50,6 +51,21 @@ p9emu_host_mem(int pid, uint64_t addr, void *buf, size_t n, int write)
 	if (n > P9_STKTOP - addr)
 		n = P9_STKTOP - addr;
 	return mem_io(pid, addr, buf, n, write);
+}
+
+int64_t
+p9emu_host_vmread(int pid, uint64_t addr, void *buf, size_t n)
+{
+	ASSERT_RETURN(buf != NULL, -EINVAL);
+
+	if (pid <= 0)
+		return -ESRCH;
+	if (addr < P9_UTZERO || addr >= P9_STKTOP || n > P9_STKTOP - addr)
+		return -EFAULT;
+	const struct iovec l = {.iov_base = buf, .iov_len = n};
+	const struct iovec r = {.iov_base = (void *)addr, .iov_len = n};
+	const ssize_t got = process_vm_readv(pid, &l, 1, &r, 1, 0);
+	return got < 0 ? -errno : got;
 }
 
 int64_t
