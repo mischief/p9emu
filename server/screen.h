@@ -66,6 +66,12 @@ struct Term
 	int	ready;		/* 1: window up, -1: failed */
 	int	repaint;	/* frames to present again; SDL thread only */
 	Rendez	readyr;
+	int	flushed;	/* a visible flush waits for present; under lk */
+	uvlong	dirtyt;	/* when isdirty was set, in ns; under lk */
+	QLock	showlk;	/* one waiter sleeps on shownr at a time */
+	Rendez	shownr;	/* draw writers wait here for present */
+	uvlong	shownt;	/* when present ran, in ns; SDL thread only */
+	uvlong	frame;	/* ns between presents; SDL thread only */
 };
 
 extern	__thread Term *curterm;
@@ -91,6 +97,8 @@ void	setcolor(ulong, ulong, ulong, ulong);
 void	setcursor(void);
 void	mouseset(Point);
 void	flushmemscreen(Rectangle);
+void	screenflushed(void);
+void	screenwait(void);
 Memdata*attachscreen(Rectangle*, ulong*, int*, int*, int*);
 void	deletescreenimage(void);
 void	resetscreenimage(void);

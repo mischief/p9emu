@@ -1331,6 +1331,7 @@ drawwrite(Chan *c, void *a, long n, vlong)
 
 	if(c->qid.type & QTDIR)
 		error(Eisdir);
+	screenwait();
 	cl = drawclient(c);
 	dlock();
 	if(waserror()){
@@ -2114,6 +2115,7 @@ drawmesg(Client *client, void *av, int n)
 			printmesg(fmt="", a, 0);
 			m = 1;
 			drawflush();
+			screenflushed();
 			continue;
 
 		/* apply affine transform: 'w' dstid[4] P[2*4] R[4*4] srcid[4] P[2*4] mskid[4] P[2*4] M[3*3*4] flags[1] */

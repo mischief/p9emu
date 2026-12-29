@@ -160,6 +160,13 @@ To start a program in a running
 write to its
 .Pa wctl .
 .Pp
+A window shows a frame when its program flushes it with
+.Fn flushimage display 1 ,
+at most at the refresh rate of the display.
+The next draw write of the program waits until the window has the
+frame, so a frame never shows half drawn.
+A change that no flush follows shows after two display frames.
+.Pp
 The windows use the display of the server: its
 .Ev DISPLAY ,
 .Ev WAYLAND_DISPLAY

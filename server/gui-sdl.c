@@ -18,6 +18,7 @@
 #include <cursor.h>
 #include "screen.h"
 #include "gui-x11.h"
+#include "server.h"
 
 #undef close
 #undef read
@@ -35,6 +36,7 @@ enum {
 	Reqwarp,
 	Reqclipread,
 	Reqclipwrite,
+	Reqshow,
 };
 
 static struct {
@@ -126,6 +128,7 @@ present(Term *t)
 	r = t->dirty;
 	dirty = t->isdirty;
 	t->isdirty = 0;
+	t->flushed = 0;
 	unlock(&t->lk);
 	if(dirty && t->gscreen != nil && rectclip(&r, t->gscreen->r)){
 		sr.x = r.min.x;
@@ -136,6 +139,7 @@ present(Term *t)
 			t->gscreen->width*sizeof(u32int));
 	}
 	qunlock(&drawlock);
+	wakeup(&t->shownr);
 	SDL_RenderClear(t->ren);
 	SDL_RenderCopy(t->ren, t->tex, nil, nil);
 	SDL_RenderPresent(t->ren);
@@ -170,6 +174,7 @@ static void
 winnew(Term *t)
 {
 	SDL_Window *w;
+	SDL_DisplayMode mode;
 
 	if(sdl.video < 0){
 		SDL_SetError("the display is gone");
@@ -192,6 +197,9 @@ winnew(Term *t)
 	}
 	qunlock(&drawlock);
 	t->winid = SDL_GetWindowID(w);
+	t->frame = 1000000000/60;
+	if(SDL_GetWindowDisplayMode(w, &mode) == 0 && mode.refresh_rate > 0)
+		t->frame = 1000000000/mode.refresh_rate;
 	if(sdl.xfd < 0)
 		sdl.xfd = x11watch(w, &sdl.lost);
 	t->ready = 1;
@@ -222,6 +230,10 @@ dropwin(Term *t, int destroy)
 	}
 	t->tex = t->ren = t->win = t->cur = nil;
 	t->winid = 0;
+	lock(&t->lk);
+	t->flushed = 0;
+	unlock(&t->lk);
+	wakeup(&t->shownr);
 }
 
 static void
@@ -460,6 +472,9 @@ userevent(SDL_Event *e)
 	case Reqclipwrite:
 		clipop(e->user.code);
 		break;
+	case Reqshow:
+		/* Only to wake the loop. */
+		break;
 	}
 }
 
@@ -559,7 +574,7 @@ event(SDL_Event *e)
  * is dead, Xlib exits.
  */
 static void
-waitevents(void)
+waitevents(int ms)
 {
 	struct pollfd pfd[2];
 	SDL_Event e;
@@ -567,7 +582,7 @@ waitevents(void)
 	int n;
 
 	if(sdl.video > 0 && !sdl.x11){
-		if(SDL_WaitEventTimeout(&e, 16))
+		if(SDL_WaitEventTimeout(&e, ms))
 			do
 				event(&e);
 			while(SDL_PollEvent(&e));
@@ -580,7 +595,7 @@ waitevents(void)
 		pfd[n].fd = sdl.xfd;
 		pfd[n++].events = POLLIN;
 	}
-	poll(pfd, n, 16);
+	poll(pfd, n, ms);
 	while(read(sdl.wake[0], buf, sizeof buf) > 0)
 		;
 	if(sdl.video > 0){
@@ -597,7 +612,8 @@ sdlproc(void *a)
 {
 	Term *t;
 	const char *drv;
-	int dirty;
+	int ready, ms, wait;
+	uvlong now;
 
 	USED(a);
 	kprocdetach();
@@ -616,22 +632,35 @@ sdlproc(void *a)
 	memimageinit();
 	sdl.started = 1;
 	wakeup(&sdl.startr);
+	ms = 16;
 	for(;;){
-		/* Wake at frame rate at most, so a long redraw is one present. */
-		waitevents();
+		waitevents(ms);
 		if(sdl.lost)
 			lostdisplay();
+		ms = 16;
+		now = hostticks();
 		for(t = termlist(); t != nil && !sdl.lost; t = t->next){
 			if(t->win == nil)
 				continue;
+			/*
+			 * Show a frame when its program flushes it, at most once a
+			 * display frame. A change with no flush shows after two frames.
+			 */
 			lock(&t->lk);
-			dirty = t->isdirty;
+			ready = t->flushed || (t->isdirty && now - t->dirtyt >= 2*t->frame);
 			unlock(&t->lk);
-			if(dirty || t->repaint > 0){
-				if(t->repaint > 0)
-					t->repaint--;
-				present(t);
+			if(t->repaint == 0 && !ready)
+				continue;
+			if(now - t->shownt < t->frame){
+				wait = (t->frame - (now - t->shownt))/1000000 + 1;
+				if(wait < ms)
+					ms = wait;
+				continue;
 			}
+			if(t->repaint > 0)
+				t->repaint--;
+			present(t);
+			t->shownt = now;
 		}
 	}
 }
@@ -698,10 +727,48 @@ flushmemscreen(Rectangle r)
 	lock(&t->lk);
 	if(t->isdirty)
 		combinerect(&t->dirty, r);
-	else
+	else{
 		t->dirty = r;
+		t->dirtyt = hostticks();
+	}
 	t->isdirty = 1;
 	unlock(&t->lk);
+}
+
+/* A visible flush: present the frame soon, and hold the next draw write. */
+void
+screenflushed(void)
+{
+	Term *t;
+	int f;
+
+	t = curterm;
+	lock(&t->lk);
+	f = t->isdirty && t->ready > 0 && sdl.video > 0;
+	t->flushed |= f;
+	unlock(&t->lk);
+	if(f)
+		request(Reqshow, t);
+}
+
+static int
+shown(void *a)
+{
+	return ((Term*)a)->flushed == 0;
+}
+
+/* Wait until present has the last flushed frame, so it shows whole. */
+void
+screenwait(void)
+{
+	Term *t;
+
+	t = curterm;
+	if(t == nil || t->flushed == 0)
+		return;
+	qlock(&t->showlk);
+	tsleep(&t->shownr, shown, t, 100);
+	qunlock(&t->showlk);
 }
 
 void
