@@ -534,6 +534,13 @@ sleep interrupted: interrupted
 note: sys: trap: fault write addr=0x8 pc=0x"
 	case $out in "$exp"*"notes "*": fault handled") ;; *) echo "$out"; exit 1 ;; esac
 	;;
+avx-note)
+	# noted restores the upper halves of the ymm registers.
+	[ "$O" = 6 ] && grep -qw avx2 /proc/cpuinfo || exit 77
+	cp "$(dirname "$0")/p9/avxnote.c" "$(dirname "$0")/p9/ymm.s" "$tmp/" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && 6c avxnote.c && 6a ymm.s && 6l -o avxnote avxnote.6 ymm.6 && ./avxnote") || exit 1
+	[ "$out" = "got 1 ff 32" ] || { echo "$out"; exit 1; }
+	;;
 threads)
 	# libthread: RFMEM procs share memory; a fork without RFMEM does not.
 	cp "$(dirname "$0")/p9/threads.c" "$tmp/threads.c" || exit 1

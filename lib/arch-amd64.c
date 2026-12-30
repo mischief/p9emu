@@ -29,8 +29,16 @@ const size_t p9_ureg_size = sizeof(struct p9_ureg);
 /* Bits of RFLAGS that the user can change: CF PF AF ZF SF TF DF OF. */
 #define USERFLAGS UINT64_C(0xdd5)
 
-/* FPU state at the note, restored by noted. Notes do not nest. */
-static struct _libc_fpstate note_fp;
+/* Offset of struct _fpx_sw_bytes, with FP_XSTATE_MAGIC1, in the fxsave area. */
+#define FP_SW_BYTES 464
+#define XSAVE_MAX 16384
+
+/*
+ * FPU and vector state at the note, restored by noted. Notes do not nest.
+ * It is the whole xsave area, so the ymm, zmm and opmask registers stay.
+ */
+static _Alignas(64) unsigned char note_fp[XSAVE_MAX];
+static size_t note_fpn;
 
 uint64_t
 arch_pc(const ucontext_t *uc)
@@ -166,18 +174,50 @@ arch_fpregs_set(ucontext_t *uc, const void *buf)
 	f->mxcsr &= mask != 0 ? mask : 0xffbfu;
 }
 
-void
-arch_fp_save(const ucontext_t *uc)
+/* Size of the xsave area in a signal frame, or of the fxsave area alone. */
+static size_t
+xsave_size(const struct _libc_fpstate *f)
 {
-	if (uc->uc_mcontext.fpregs != NULL)
-		note_fp = *uc->uc_mcontext.fpregs;
+	const unsigned char *b = (const unsigned char *)f;
+	uint32_t magic, size;
+
+	memcpy(&magic, b + FP_SW_BYTES, sizeof(magic));
+	memcpy(&size, b + FP_SW_BYTES + 16, sizeof(size));
+	if (magic != FP_XSTATE_MAGIC1 || size <= sizeof(*f) || size > XSAVE_MAX)
+		return sizeof(*f);
+	return size;
 }
 
 void
+arch_fp_save(const ucontext_t *uc)
+{
+	const struct _libc_fpstate *f = uc->uc_mcontext.fpregs;
+
+	note_fpn = 0;
+	if (f == NULL)
+		return;
+	note_fpn = xsave_size(f);
+	memcpy(note_fp, f, note_fpn);
+}
+
+/*
+ * Copy the saved state over the frame, xsave header included: a component
+ * not in use at the note is then reset. Keep the frame's own sw bytes.
+ */
+void
 arch_fp_restore(ucontext_t *uc)
 {
-	if (uc->uc_mcontext.fpregs != NULL)
-		*uc->uc_mcontext.fpregs = note_fp;
+	unsigned char *b = (unsigned char *)uc->uc_mcontext.fpregs;
+
+	if (b == NULL || note_fpn == 0)
+		return;
+	size_t n = xsave_size(uc->uc_mcontext.fpregs);
+	if (n != note_fpn)
+		n = sizeof(struct _libc_fpstate);
+	memcpy(b, note_fp, FP_SW_BYTES);
+	memcpy(b + sizeof(struct _libc_fpstate),
+	       note_fp + sizeof(struct _libc_fpstate),
+	       n - sizeof(struct _libc_fpstate));
 }
 
 /* amd64 does not check the alignment of sp. */
