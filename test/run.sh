@@ -564,6 +564,12 @@ draw)
 		<>/dev/mouse {echo -n 'A 30 40 1' >/dev/mousein; read -c 37}") || exit 1
 	case $(echo $out) in "x8r8g8b8 1024 768 ff0000 m 30 40 1") ;; *) echo "$out"; exit 1 ;; esac
 	;;
+flush-wait)
+	# Only a flush of a large area waits for the frame to show.
+	cp "$(dirname "$0")/p9/flushwait.c" "$tmp/flushwait.c" || exit 1
+	out=$(run "$bin/rc" -c "cd /mnt/term$tmp && ${O}c flushwait.c && ${O}l -o flushwait flushwait.$O && ./flushwait") || exit 1
+	[ "$out" = "small fast big waits" ] || { echo "$out"; exit 1; }
+	;;
 srv)
 	# An fd posted in /srv opens from another process.
 	run "$bin/rc" -c 'echo hello > /tmp/srvtest; echo 3 > /srv/p9emutest <[3]/tmp/srvtest' || exit 1

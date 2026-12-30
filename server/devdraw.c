@@ -78,6 +78,8 @@ struct Client
 	int		refreshme;
 	int		infoid;
 	int		op;
+	vlong		area;	/* screen pixels drawn since the last flush */
+	uvlong		showseq;	/* present to wait for, or 0 */
 };
 
 struct Refresh
@@ -164,6 +166,7 @@ struct Drawstate
 	Rectangle	flushrect;
 	int		waste;
 	DScreen*	dscreen;
+	Client*		cur;	/* client in drawmesg, for its area */
 };
 #define	DS	((Drawstate*)curterm->draw)
 extern	void		flushmemscreen(Rectangle);
@@ -369,6 +372,8 @@ addflush(Rectangle r)
 
 	if(DS->sdraw.softscreen==0 || DS->screenimage == nil || !rectclip(&r, DS->screenimage->r))
 		return;
+	if(DS->cur != nil)
+		DS->cur->area += (vlong)Dx(r)*Dy(r);
 	if(DS->flushrect.min.x >= DS->flushrect.max.x){
 		DS->flushrect = r;
 		DS->waste = 0;
@@ -1331,10 +1336,12 @@ drawwrite(Chan *c, void *a, long n, vlong)
 
 	if(c->qid.type & QTDIR)
 		error(Eisdir);
-	screenwait();
 	cl = drawclient(c);
+	screenwait(cl->showseq);
+	cl->showseq = 0;
 	dlock();
 	if(waserror()){
+		DS->cur = nil;
 		drawwakeall();
 		dunlock();
 		nexterror();
@@ -1382,7 +1389,9 @@ drawwrite(Chan *c, void *a, long n, vlong)
 		break;
 
 	case Qdata:
+		DS->cur = cl;
 		drawmesg(cl, a, n);
+		DS->cur = nil;
 		drawwakeall();
 		break;
 
@@ -1563,6 +1572,29 @@ printmesg(char *fmt, uchar *a, int plsprnt)
 	*q++ = '\n';
 	*q = 0;
 	iprint("%.*s", (int)(q-buf), buf);
+}
+
+/*
+ * After a visible flush, the next write of the client waits for the
+ * present if the client drew a quarter of the screen or more. Small
+ * updates, such as text, do not wait and show in the next frame.
+ */
+static void
+flushed(Client *client)
+{
+	Rectangle r;
+	uvlong seq;
+	vlong big;
+
+	big = 0;
+	if(DS->screenimage != nil){
+		r = DS->screenimage->r;
+		big = client->area*4 >= (vlong)Dx(r)*Dy(r);
+	}
+	client->area = 0;
+	seq = screenflushed();
+	if(big)
+		client->showseq = seq;
 }
 
 void
@@ -2115,7 +2147,7 @@ drawmesg(Client *client, void *av, int n)
 			printmesg(fmt="", a, 0);
 			m = 1;
 			drawflush();
-			screenflushed();
+			flushed(client);
 			continue;
 
 		/* apply affine transform: 'w' dstid[4] P[2*4] R[4*4] srcid[4] P[2*4] mskid[4] P[2*4] M[3*3*4] flags[1] */

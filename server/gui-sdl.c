@@ -129,6 +129,7 @@ present(Term *t)
 	dirty = t->isdirty;
 	t->isdirty = 0;
 	t->flushed = 0;
+	t->nshown++;
 	unlock(&t->lk);
 	if(dirty && t->gscreen != nil && rectclip(&r, t->gscreen->r)){
 		sr.x = r.min.x;
@@ -232,6 +233,7 @@ dropwin(Term *t, int destroy)
 	t->winid = 0;
 	lock(&t->lk);
 	t->flushed = 0;
+	t->nshown++;
 	unlock(&t->lk);
 	wakeup(&t->shownr);
 }
@@ -735,40 +737,57 @@ flushmemscreen(Rectangle r)
 	unlock(&t->lk);
 }
 
-/* A visible flush: present the frame soon, and hold the next draw write. */
-void
+/*
+ * A visible flush: present the frame soon. Returns the present count
+ * that shows it, or 0 if no window shows it.
+ */
+uvlong
 screenflushed(void)
 {
 	Term *t;
+	uvlong seq;
 	int f;
 
 	t = curterm;
 	lock(&t->lk);
 	f = t->isdirty && t->ready > 0 && sdl.video > 0;
 	t->flushed |= f;
+	seq = f ? t->nshown + 1 : 0;
 	unlock(&t->lk);
 	if(f)
 		request(Reqshow, t);
+	return seq;
 }
+
+typedef struct Showwait Showwait;
+struct Showwait
+{
+	Term	*t;
+	uvlong	seq;
+};
 
 static int
 shown(void *a)
 {
-	return ((Term*)a)->flushed == 0;
+	Showwait *w;
+
+	w = a;
+	return w->t->nshown >= w->seq;
 }
 
-/* Wait until present has the last flushed frame, so it shows whole. */
+/* Wait until present count seq, so a large frame shows whole. */
 void
-screenwait(void)
+screenwait(uvlong seq)
 {
-	Term *t;
+	Showwait w;
 
-	t = curterm;
-	if(t == nil || t->flushed == 0)
+	w.t = curterm;
+	w.seq = seq;
+	if(w.t == nil || seq == 0 || shown(&w))
 		return;
-	qlock(&t->showlk);
-	tsleep(&t->shownr, shown, t, 100);
-	qunlock(&t->showlk);
+	qlock(&w.t->showlk);
+	tsleep(&w.t->shownr, shown, &w, 100);
+	qunlock(&w.t->showlk);
 }
 
 void
