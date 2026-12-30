@@ -146,34 +146,6 @@ arch_set_arg_sp(ucontext_t *uc, uint64_t arg, uint64_t sp)
 	g[REG_RBP] = (greg_t)arg;
 }
 
-/* FPsave starts with the fxsave area, as the signal frame has it. */
-size_t
-arch_fpregs_get(const ucontext_t *uc, void *buf)
-{
-	memset(buf, 0, sizeof(struct _libc_fpstate));
-	if (uc->uc_mcontext.fpregs != NULL)
-		memcpy(buf, uc->uc_mcontext.fpregs,
-		       sizeof(struct _libc_fpstate));
-	return sizeof(struct _libc_fpstate);
-}
-
-void
-arch_fpregs_set(ucontext_t *uc, const void *buf)
-{
-	struct _libc_fpstate *f = uc->uc_mcontext.fpregs;
-
-	if (f == NULL)
-		return;
-	/* The reserved tail holds the kernel's xsave marker: keep it. */
-	struct _libc_fpstate keep = *f;
-	memcpy(f, buf, sizeof(*f));
-	f->mxcr_mask = keep.mxcr_mask;
-	memcpy(f->__glibc_reserved1, keep.__glibc_reserved1,
-	       sizeof(f->__glibc_reserved1));
-	const uint32_t mask = f->mxcr_mask;
-	f->mxcsr &= mask != 0 ? mask : 0xffbfu;
-}
-
 /* Size of the xsave area in a signal frame, or of the fxsave area alone. */
 static size_t
 xsave_size(const struct _libc_fpstate *f)
@@ -186,6 +158,80 @@ xsave_size(const struct _libc_fpstate *f)
 	if (magic != FP_XSTATE_MAGIC1 || size <= sizeof(*f) || size > XSAVE_MAX)
 		return sizeof(*f);
 	return size;
+}
+
+/* 9front's FPsave: the fxsave area, the xsave header, the ymm upper halves. */
+#define FPSAVE_SIZE 832
+#define XSAVE_HDR 512
+#define YMM_OFF 576
+/* xstate_bv bits: x87, SSE and AVX. */
+#define XFEATURE_FPSSE UINT64_C(3)
+#define XFEATURE_YMM UINT64_C(4)
+
+/* Features in the xsave area of a frame, or 0 without the AVX state. */
+static uint64_t
+xsave_avx(const struct _libc_fpstate *f)
+{
+	uint64_t xf;
+
+	if (xsave_size(f) < FPSAVE_SIZE)
+		return 0;
+	memcpy(&xf, (const unsigned char *)f + FP_SW_BYTES + 8, sizeof(xf));
+	return (xf & XFEATURE_YMM) != 0 ? xf : 0;
+}
+
+size_t
+arch_fpregs_get(const ucontext_t *uc, void *buf)
+{
+	const struct _libc_fpstate *f = uc->uc_mcontext.fpregs;
+	unsigned char *b = buf;
+	uint64_t bv;
+
+	memset(b, 0, FPSAVE_SIZE);
+	if (f == NULL)
+		return FPSAVE_SIZE;
+	memcpy(b, f, sizeof(*f));
+	if (xsave_avx(f) == 0)
+		return FPSAVE_SIZE;
+	memcpy(b + XSAVE_HDR, (const unsigned char *)f + XSAVE_HDR,
+	       FPSAVE_SIZE - XSAVE_HDR);
+	/* A component in its init state has zero registers. */
+	memcpy(&bv, b + XSAVE_HDR, sizeof(bv));
+	if ((bv & XFEATURE_YMM) == 0)
+		memset(b + YMM_OFF, 0, FPSAVE_SIZE - YMM_OFF);
+	return FPSAVE_SIZE;
+}
+
+/*
+ * The xsave header of the frame stays: a bad header kills the process at
+ * sigreturn. Mark the written components in use, so sigreturn loads them.
+ */
+void
+arch_fpregs_set(ucontext_t *uc, const void *buf)
+{
+	struct _libc_fpstate *f = uc->uc_mcontext.fpregs;
+	const unsigned char *b = buf;
+
+	if (f == NULL)
+		return;
+	/* The reserved tail holds the kernel's xsave marker: keep it. */
+	struct _libc_fpstate keep = *f;
+	memcpy(f, buf, sizeof(*f));
+	f->mxcr_mask = keep.mxcr_mask;
+	memcpy(f->__glibc_reserved1, keep.__glibc_reserved1,
+	       sizeof(f->__glibc_reserved1));
+	const uint32_t mask = f->mxcr_mask;
+	f->mxcsr &= mask != 0 ? mask : 0xffbfu;
+
+	const uint64_t xf = xsave_avx(f);
+	if (xf == 0)
+		return;
+	unsigned char *x = (unsigned char *)f;
+	uint64_t bv;
+	memcpy(x + YMM_OFF, b + YMM_OFF, FPSAVE_SIZE - YMM_OFF);
+	memcpy(&bv, x + XSAVE_HDR, sizeof(bv));
+	bv |= xf & (XFEATURE_FPSSE | XFEATURE_YMM);
+	memcpy(x + XSAVE_HDR, &bv, sizeof(bv));
 }
 
 void
